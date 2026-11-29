@@ -1,0 +1,127 @@
+import { NamedValue } from "types.slint";
+
+// i18n: Rust owns the EN/VI dictionaries. `rev` changes when the language changes so every binding refreshes.
+export global Tr {
+    in-out property <int> rev: 0;
+    pure callback lookup(string) -> string;
+    public pure function t(key: string) -> string {
+        return rev >= 0 ? lookup(key) : "";
+    }
+}
+
+// Every action the UI can ask Rust to perform.
+export global Backend {
+    // ----- navigation / panes (pane: 0 = left/main, 1 = right)
+    callback navigate(int /*pane*/, string /*path*/);
+    callback go-back(int);
+    callback go-forward(int);
+    callback go-up(int);
+    callback refresh(int);
+    callback activate-pane(int);
+    callback new-tab(int);
+    callback close-tab(int, int);
+    callback switch-tab(int, int);
+    callback tab-menu(int, int, length, length);
+    callback history-menu(int, bool /*back*/, length, length);
+    callback set-filter(int, string);
+    callback deep-search(int, string);
+    callback clear-search(int);
+    callback set-kind(int, string);
+    callback toggle-dual();
+    callback toggle-fullscreen();
+    callback grid-cols(int, int);
+
+    // ----- selection / opening
+    callback row-click(int /*pane*/, int /*row*/, bool /*ctrl*/, bool /*shift*/);
+    callback row-open(int, int);
+    callback row-context(int, int, length, length);
+    callback bg-context(int, length, length);
+    callback header-select(int, int, bool /*additive*/);
+    callback select-all(int);
+    callback clear-selection(int);
+    callback toggle-check(int, int);
+    callback rename-commit(int, string /*path*/, string /*new name*/);
+    callback rename-cancel(int);
+    callback drag-end(int /*source pane*/, string /*path*/, bool /*ctrl*/);
+    callback drop-on(int /*pane*/, string /*target folder or ""*/, string /*payload*/, bool /*ctrl*/);
+
+    // ----- view
+    callback set-view(int, string);
+    callback set-sort(int, string, bool);
+    callback sort-click(int, string);
+    callback set-group(int, string);
+    callback column-menu(length, length);
+    callback resize-col(string, length);
+    callback fit-col(string);
+    callback toggle-column(string);
+    callback crumb-menu(int, string, length, length);
+    callback view-menu(int, length, length);
+    callback sort-menu(int, length, length);
+    callback filter-menu(int, length, length);
+    callback new-menu(int, length, length);
+    callback more-menu(length, length);
+
+    // ----- command bar
+    callback cmd(string /*id*/);
+    callback new-item(int, string);
+
+    // ----- sidebar
+    callback sidebar-toggle(string /*path*/);
+    callback sidebar-context(int, string, length, length);
+    callback quick-context(string /*key*/, string /*path*/, length, length);
+    callback open-recycle();
+    callback home-context(string, length, length);
+
+    // ----- popup menu
+    callback menu-action(string /*id*/);
+
+    // ----- modal dialogs
+    callback close-modal();
+    callback dialog-result(string /*button id*/, string /*input value*/);
+    callback open-settings();
+    callback open-palette();
+    callback palette-query(string);
+    callback palette-run(string);
+    callback open-search();
+    callback search-run(string /*q*/, bool /*regex*/, string /*kind*/, string /*min*/, string /*minUnit*/, string /*max*/, string /*maxUnit*/, string /*after*/, string /*before*/);
+    callback search-save(string, string, bool, string, string, string, string, string, string, string);
+    callback search-use-saved(int);
+    callback search-delete-saved(int);
+    callback search-clear-history();
+    callback rename-preview(string /*mode*/, string /*pattern*/, string /*find*/, string /*replace*/, bool /*match case*/, string /*case*/, bool /*regex*/, string /*start*/, string /*step*/, string /*pad*/);
+    callback rename-apply(string, string, string, string, bool, string, bool, string, string, string);
+    callback lb-step(int);
+    callback lb-open();
+    callback lb-reveal();
+    callback props-open-location();
+    callback style-set(string /*field*/, string /*value*/);
+    callback style-apply();
+    callback style-reset();
+    callback dupes-scan(string /*min size kb*/);
+    callback dupes-toggle(int);
+    callback dupes-delete();
+    callback dupes-cancel();
+    callback dupes-reveal(int);
+    callback usage-open(string);
+    callback usage-up();
+    callback cancel-op();
+
+    // ----- settings
+    callback setting(string /*key*/, string /*value*/);
+    callback custom-add(string, string, string, string);
+    callback custom-remove(string);
+    callback random-add(string, string);
+    callback random-remove(string);
+    callback menu-toggle(string, bool);
+    callback menu-reset();
+    callback tag-rename(string, string);
+    callback reset-settings();
+    callback clear-cache();
+    callback open-url(string);
+    callback copy-text(string);
+
+    // ----- keyboard
+    callback key(string /*name*/, bool /*ctrl*/, bool /*shift*/, bool /*alt*/) -> bool;
+    callback mouse-nav(bool /*forward*/);
+    callback toast-dismiss(int);
+}

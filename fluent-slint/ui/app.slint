@@ -1,0 +1,310 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconButton, CmdButton, FButton, Divider, Bar, Chip } from "widgets.slint";
+import { State } from "state.slint";
+import { PaneData } from "types.slint";
+import { Backend, Tr } from "backend.slint";
+import { FilePane } from "pane.slint";
+import { Sidebar } from "sidebar.slint";
+import { FileGlyph } from "fileviews.slint";
+import { ConfirmDialog, PropsDialog, RenameDialog, SearchDialog, PaletteDialog, Lightbox, StyleDialog, DupesDialog, UsageDialog } from "dialogs.slint";
+import { SettingsDialog } from "settings.slint";
+
+export { State, Backend, Tr, Theme }
+
+global Keys {
+    public pure function name(t: string) -> string {
+        if t == Key.Delete { return "Delete"; }
+        if t == Key.Backspace { return "Backspace"; }
+        if t == Key.Return { return "Enter"; }
+        if t == Key.Escape { return "Escape"; }
+        if t == Key.UpArrow { return "Up"; }
+        if t == Key.DownArrow { return "Down"; }
+        if t == Key.LeftArrow { return "Left"; }
+        if t == Key.RightArrow { return "Right"; }
+        if t == Key.Home { return "Home"; }
+        if t == Key.End { return "End"; }
+        if t == Key.PageUp { return "PageUp"; }
+        if t == Key.PageDown { return "PageDown"; }
+        if t == Key.Tab { return "Tab"; }
+        if t == Key.F2 { return "F2"; }
+        if t == Key.F5 { return "F5"; }
+        if t == Key.F9 { return "F9"; }
+        if t == Key.F11 { return "F11"; }
+        if t == " " { return "Space"; }
+        return t;
+    }
+}
+
+component Sep inherits Rectangle {
+    width: 1px;
+    height: 20px;
+    background: Theme.outline-variant;
+}
+
+component ContextMenuPopup inherits PopupWindow {
+    close-policy: close-on-click-outside;
+    Rectangle {
+        background: Theme.surface-high;
+        border-radius: Theme.r-surf;
+        border-width: 1px;
+        border-color: Theme.outline-variant;
+        clip: true;
+        ScrollView {
+            VerticalLayout {
+                padding: 4px;
+                spacing: 1px;
+                for m in State.menu: Rectangle {
+                    height: m.sep ? 9px : m.title ? 26px : 32px;
+                    border-radius: 4px;
+                    background: !m.sep && !m.title && m.enabled && ma.has-hover ? Theme.hover : transparent;
+                    if m.sep: Rectangle { y: 4px; height: 1px; background: Theme.outline-variant; }
+                    if m.title: Text { x: 10px; text: m.label; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; }
+                    if !m.sep && !m.title: HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        opacity: m.enabled ? 1.0 : 0.45;
+                        Rectangle {
+                            width: 18px;
+                            if m.has-swatch: Rectangle { width: 12px; height: 12px; border-radius: 6px; background: m.swatch; x: 3px; y: (parent.height - self.height) / 2; }
+                            if !m.has-swatch && m.icon != "": Icon { name: m.icon; size: 16px; tint: m.danger ? Theme.error : Theme.on-surface; y: (parent.height - self.height) / 2; }
+                        }
+                        Text { text: m.label; color: m.danger ? Theme.error : Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        if m.kbd != "": Text { text: m.kbd; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; }
+                        if m.check: Icon { name: "check"; size: 14px; tint: Theme.accent; y: (parent.height - self.height) / 2; }
+                        if m.submenu: Icon { name: "chevron-right"; size: 12px; tint: Theme.on-variant; y: (parent.height - self.height) / 2; }
+                    }
+                    ma := TouchArea {
+                        enabled: !m.sep && !m.title && m.enabled;
+                        clicked => {
+                            if !m.submenu { root.close(); }
+                            Backend.menu-action(m.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: State.title;
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1120px;
+    preferred-height: 720px;
+    min-width: 720px;
+    min-height: 420px;
+    background: Theme.base;
+    default-font-size: Theme.fs;
+    default-font-family: Theme.font;
+
+    in-out property <bool> dark-sync: Theme.dark;
+    property <int> ftick: State.focus-tick;
+    property <length> ww: self.width;
+    property <length> wh: self.height;
+    property <PaneData> ap: State.active-pane == 0 ? State.pane-a : State.pane-b;
+
+    public function show-menu() { ctx.show(); }
+    public function refocus() { fs.focus(); }
+    init => {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+        fs.focus();
+    }
+    changed dark-sync => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed ftick => { fs.focus(); State.typing = false; }
+    changed ww => { Backend.setting("winSize", Math.round(self.ww / 1px) + "x" + Math.round(self.wh / 1px)); }
+    changed wh => { Backend.setting("winSize", Math.round(self.ww / 1px) + "x" + Math.round(self.wh / 1px)); }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if Backend.key(Keys.name(e.text), e.modifiers.control, e.modifiers.shift, e.modifiers.alt) { return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            // ============================================================ command bar
+            Rectangle {
+                height: 56px;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    IconButton { icon: "panel-left"; active: State.show-nav; y: 0px; clicked => { Backend.setting("showNav", State.show-nav ? "0" : "1"); } }
+                    newb := CmdButton {
+                        icon: "plus";
+                        label: Tr.t("cmd.new");
+                        accent: true;
+                        dropdown: true;
+                        enabled: root.ap.mode == "dir";
+                        clicked => { Backend.new-menu(State.active-pane, self.absolute-position.x, self.absolute-position.y + self.height + 2px); }
+                    }
+                    Rectangle { width: 6px; Sep { } }
+                    IconButton { icon: "scissors"; enabled: root.ap.selected-count > 0; clicked => { Backend.cmd("cut"); } }
+                    IconButton { icon: "copy"; enabled: root.ap.selected-count > 0; clicked => { Backend.cmd("copy"); } }
+                    IconButton { icon: "clipboard"; enabled: State.has-clip && root.ap.mode == "dir"; clicked => { Backend.cmd("paste"); } }
+                    IconButton { icon: "pencil"; enabled: root.ap.selected-count > 0; clicked => { Backend.cmd("rename"); } }
+                    IconButton { icon: "trash"; tint: Theme.error; enabled: root.ap.selected-count > 0; clicked => { Backend.cmd("delete"); } }
+                    IconButton { icon: "undo"; enabled: State.can-undo; clicked => { Backend.cmd("undo"); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    sortb := CmdButton { icon: "sort"; label: Tr.t("cmd.sort"); dropdown: true; enabled: root.ap.mode == "dir"; clicked => { Backend.sort-menu(State.active-pane, self.absolute-position.x, self.absolute-position.y + self.height + 2px); } }
+                    viewb := CmdButton { icon: "list"; label: Tr.t("cmd.view"); dropdown: true; enabled: root.ap.mode == "dir"; clicked => { Backend.view-menu(State.active-pane, self.absolute-position.x, self.absolute-position.y + self.height + 2px); } }
+                    filtb := CmdButton { icon: "filter"; label: Tr.t("cmd.filter"); dropdown: true; enabled: root.ap.mode == "dir"; clicked => { Backend.filter-menu(State.active-pane, self.absolute-position.x, self.absolute-position.y + self.height + 2px); } }
+                    IconButton { icon: "briefcase"; clicked => { Backend.more-menu(self.absolute-position.x - 180px, self.absolute-position.y + 34px); } }
+                    IconButton { icon: "settings"; clicked => { Backend.open-settings(); } }
+                    IconButton { icon: "columns"; active: State.dual; clicked => { Backend.toggle-dual(); } }
+                    IconButton { icon: "panel-right"; active: State.show-details; clicked => { Backend.setting("showDetails", State.show-details ? "0" : "1"); } }
+                }
+            }
+            // ============================================================ body
+            HorizontalLayout {
+                vertical-stretch: 1;
+                padding-bottom: 6px;
+                if State.show-nav: Rectangle {
+                    width: State.sidebar-w;
+                    Sidebar { current: root.ap.path; home-active: root.ap.mode == "home"; }
+                }
+                if State.show-nav: Rectangle {
+                    width: 6px;
+                    background: sp.has-hover || sp.pressed ? Theme.accent.with-alpha(0.4) : transparent;
+                    sp := TouchArea {
+                        mouse-cursor: col-resize;
+                        moved => { if self.mouse-x != self.pressed-x { Backend.setting("sidebarW", "" + Math.round((State.sidebar-w + (self.mouse-x - self.pressed-x)) / 1px)); } }
+                        double-clicked => { Backend.setting("sidebarW", "240"); }
+                    }
+                }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    padding-right: 8px;
+                    FilePane {
+                        p: State.pane-a;
+                        idx: 0;
+                        is-active: State.active-pane == 0;
+                        grid-cols-changed(c) => { Backend.grid-cols(0, c); }
+                    }
+                    if State.dual: FilePane {
+                        p: State.pane-b;
+                        idx: 1;
+                        is-active: State.active-pane == 1;
+                        grid-cols-changed(c) => { Backend.grid-cols(1, c); }
+                    }
+                }
+                if State.show-details: Rectangle {
+                    width: 280px;
+                    background: Theme.surface;
+                    border-radius: Theme.r-surf;
+                    border-width: 1px;
+                    border-color: Theme.outline-variant;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        if State.d-title == "": Text { text: Tr.t("details.none"); color: Theme.on-variant; font-size: Theme.fs; wrap: word-wrap; }
+                        if State.d-title != "": Rectangle {
+                            height: 120px;
+                            if State.d-has-thumb: Image { source: State.d-thumb; image-fit: contain; }
+                            if !State.d-has-thumb: Icon { name: State.d-icon; size: 64px; tint: Theme.accent; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+                        }
+                        if State.d-title != "": Text { text: State.d-title; color: Theme.on-surface; font-size: Theme.fs * 1.15; font-weight: 600; wrap: word-wrap; }
+                        if State.d-title != "": Text { text: State.d-sub; color: Theme.on-variant; font-size: Theme.fs-small; wrap: word-wrap; }
+                        if State.d-title != "": Divider { }
+                        for r in State.d-rows: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: r.label; width: 84px; color: Theme.on-variant; font-size: Theme.fs-small; wrap: word-wrap; }
+                            Text { text: r.value; color: Theme.on-surface; font-size: Theme.fs-small; wrap: word-wrap; horizontal-stretch: 1; }
+                        }
+                        if State.d-text != "": Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.surface-low;
+                            border-radius: Theme.r-ctl;
+                            clip: true;
+                            Text { x: 8px; y: 6px; width: parent.width - 16px; text: State.d-text; color: Theme.on-variant; font-size: Theme.fs-small; wrap: word-wrap; }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================================================================ context menu
+    ctx := ContextMenuPopup {
+        x: clamp(State.menu-x, 4px, root.width - 270px);
+        y: clamp(State.menu-y, 4px, max(4px, root.height - self.height - 8px));
+        width: 262px;
+        height: min(root.height - 16px, State.menu.length * 33px + 12px);
+    }
+
+    // ================================================================ modal dialogs
+    if State.modal == "settings": SettingsDialog { width: root.width; height: root.height; }
+    if State.modal == "confirm": ConfirmDialog { width: root.width; height: root.height; }
+    if State.modal == "props": PropsDialog { width: root.width; height: root.height; }
+    if State.modal == "rename": RenameDialog { width: root.width; height: root.height; }
+    if State.modal == "search": SearchDialog { width: root.width; height: root.height; }
+    if State.modal == "palette": PaletteDialog { width: root.width; height: root.height; }
+    if State.modal == "lightbox": Lightbox { width: root.width; height: root.height; }
+    if State.modal == "style": StyleDialog { width: root.width; height: root.height; }
+    if State.modal == "dupes": DupesDialog { width: root.width; height: root.height; }
+    if State.modal == "usage": UsageDialog { width: root.width; height: root.height; }
+
+    // ================================================================ operation progress card
+    if State.op-visible: Rectangle {
+        x: root.width - 340px;
+        y: root.height - 130px;
+        width: 324px;
+        height: 114px;
+        background: Theme.surface-high;
+        border-radius: Theme.r-surf;
+        border-width: 1px;
+        border-color: Theme.outline-variant;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            Text { text: State.op-title; color: Theme.on-surface; font-size: Theme.fs; font-weight: 600; }
+            Text { text: State.op-name; color: Theme.on-variant; font-size: Theme.fs-small; overflow: elide; }
+            Bar { value: State.op-progress; }
+            HorizontalLayout {
+                Text { text: State.op-text; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; horizontal-stretch: 1; }
+                FButton { label: Tr.t("common.cancel"); tone: "text"; clicked => { Backend.cancel-op(); } }
+            }
+        }
+    }
+
+    // ================================================================ drag ghost
+    if State.dragging: Rectangle {
+        x: min(State.ptr-x + 14px, root.width - self.width - 4px);
+        y: State.ptr-y + 14px;
+        height: 28px;
+        width: min(260px, gt.preferred-width + 24px);
+        background: Theme.surface-high;
+        border-radius: Theme.r-ctl;
+        border-width: 1px;
+        border-color: Theme.accent;
+        gt := Text { x: 12px; text: State.drag-label; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; overflow: elide; width: parent.width - 24px; }
+    }
+
+    // ================================================================ toasts
+    VerticalLayout {
+        x: (root.width - 360px) / 2;
+        y: root.height - 24px - State.toasts.length * 52px;
+        width: 360px;
+        spacing: 8px;
+        for t[i] in State.toasts: Rectangle {
+            height: 44px;
+            background: Theme.surface-high;
+            border-radius: Theme.r-surf;
+            border-width: 1px;
+            border-color: t.kind == "error" ? Theme.error : t.kind == "success" ? Theme.success : t.kind == "warning" ? Theme.warning : Theme.outline-variant;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                spacing: 10px;
+                Icon { name: t.kind == "error" || t.kind == "warning" ? "alert" : t.kind == "success" ? "check" : "info"; size: 16px; tint: t.kind == "error" ? Theme.error : t.kind == "success" ? Theme.success : t.kind == "warning" ? Theme.warning : Theme.accent; y: (parent.height - self.height) / 2; }
+                Text { text: t.msg; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                IconButton { icon: "x"; size: 28px; icon-size: 12px; y: 8px; clicked => { Backend.toast-dismiss(i); } }
+            }
+        }
+    }
+}

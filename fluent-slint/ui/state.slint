@@ -1,0 +1,178 @@
+import { PaneData, Place, DriveCard, TreeRow, RecentRow, MenuEntry, ToastItem, PropRow, PaletteItem, RenamePreviewRow, DupRow, UsageRow, SwatchItem, NamedValue, CustomCmd, SavedSearchRow, MenuToggle, DlgButton, ColInfo } from "types.slint";
+
+// Everything the UI shows. Rust owns the truth and pushes it here.
+export global State {
+    // ---- window / layout
+    in-out property <PaneData> pane-a;
+    in-out property <PaneData> pane-b;
+    in-out property <bool> dual: false;
+    in-out property <int> active-pane: 0;
+    in-out property <bool> show-nav: true;
+    in-out property <bool> show-details: false;
+    in-out property <length> sidebar-w: 240px;
+    in-out property <int> focus-tick: 0;
+    in-out property <string> title: "Fluent File";
+    in-out property <bool> fullscreen: false;
+    in-out property <bool> typing: false;
+    // in-app drag & drop (hand made with TouchArea)
+    in-out property <bool> dragging: false;
+    in-out property <length> ptr-x;
+    in-out property <length> ptr-y;
+    in-out property <string> drag-label;
+    in-out property <string> drop-target;
+    in-out property <int> drop-pane: -1;
+    in-out property <bool> has-clip: false;
+    in-out property <bool> can-undo: false;
+
+    // ---- sidebar
+    in-out property <[Place]> quick;
+    in-out property <[TreeRow]> tree;
+    in-out property <bool> colorful-icons: true;
+    in-out property <bool> recycle-visible: true;
+
+    // ---- home / this PC
+    in-out property <[DriveCard]> drives;
+    in-out property <[Place]> frequent;
+    in-out property <[RecentRow]> recent;
+    in-out property <[NamedValue]> tag-list;      // id=tag key, label=name
+    in-out property <string> greeting;
+    in-out property <string> today;
+    in-out property <string> home-drives-chip;
+    in-out property <string> home-recent-chip;
+    in-out property <[Place]> home-places;
+
+    // ---- details pane
+    in-out property <string> d-title;
+    in-out property <string> d-sub;
+    in-out property <string> d-icon;
+    in-out property <image> d-thumb;
+    in-out property <bool> d-has-thumb;
+    in-out property <[PropRow]> d-rows;
+    in-out property <string> d-text;
+
+    // ---- columns
+    in-out property <length> col-modified-w: 170px;
+    in-out property <length> col-created-w: 170px;
+    in-out property <length> col-type-w: 160px;
+    in-out property <length> col-size-w: 100px;
+    in-out property <bool> col-modified: true;
+    in-out property <bool> col-created: false;
+    in-out property <bool> col-type: true;
+    in-out property <bool> col-size: true;
+    in-out property <bool> show-checks: false;
+    in-out property <bool> thumbs: true;
+
+    // ---- popups / feedback
+    in-out property <[MenuEntry]> menu;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in-out property <[ToastItem]> toasts;
+    in-out property <bool> op-visible;
+    in-out property <string> op-title;
+    in-out property <string> op-name;
+    in-out property <float> op-progress;
+    in-out property <string> op-text;
+    in-out property <bool> loading;
+    in-out property <bool> drop-hint;
+
+    // ---- modal dialogs: "" | settings | confirm | props | rename | search | palette | lightbox | style | dupes | usage
+    in-out property <string> modal;
+
+    // confirm / prompt
+    in-out property <string> dlg-title;
+    in-out property <string> dlg-msg;
+    in-out property <string> dlg-icon;
+    in-out property <string> dlg-tone;
+    in-out property <bool> dlg-prompt;
+    in-out property <string> dlg-label;
+    in-out property <string> dlg-value;
+    in-out property <[DlgButton]> dlg-buttons;
+
+    // properties
+    in-out property <string> props-title;
+    in-out property <string> props-icon;
+    in-out property <[PropRow]> props-rows;
+    in-out property <float> props-used;
+    in-out property <bool> props-drive: false;
+
+    // batch rename
+    in-out property <int> rn-count;
+    in-out property <[RenamePreviewRow]> rn-preview;
+    in-out property <int> rn-problems;
+
+    // advanced search
+    in-out property <[string]> search-history;
+    in-out property <[SavedSearchRow]> saved-searches;
+    in-out property <string> search-scope;
+
+    // command palette
+    in-out property <[PaletteItem]> palette-items;
+
+    // lightbox
+    in-out property <string> lb-title;
+    in-out property <string> lb-kind;          // image | text | none
+    in-out property <image> lb-image;
+    in-out property <string> lb-text;
+    in-out property <string> lb-info;
+    in-out property <string> lb-pos;
+
+    // folder style designer
+    in-out property <string> fs-name;
+    in-out property <string> fs-c1;
+    in-out property <string> fs-c2;
+    in-out property <string> fs-glyph;
+    in-out property <color> fs-c1-color;
+    in-out property <color> fs-c2-color;
+    in-out property <[NamedValue]> fs-glyphs;
+    in-out property <[SwatchItem]> fs-presets;
+
+    // duplicates / usage
+    in-out property <[DupRow]> dup-rows;
+    in-out property <string> dup-status;
+    in-out property <bool> dup-busy;
+    in-out property <[UsageRow]> usage-rows;
+    in-out property <string> usage-title;
+    in-out property <string> usage-total;
+    in-out property <bool> usage-busy;
+
+    // ---- settings mirror
+    in-out property <string> s-panel: "appearance";
+    in-out property <string> s-theme: "system";
+    in-out property <string> s-lang: "en";
+    in-out property <string> s-seed: "auto";
+    in-out property <string> s-custom-hex: "#0078D4";
+    in-out property <[SwatchItem]> palette;
+    in-out property <string> s-font: "system";
+    in-out property <[NamedValue]> fonts;
+    in-out property <int> s-ui-font: 14;
+    in-out property <int> s-list-font: 14;
+    in-out property <string> s-density: "comfortable";
+    in-out property <string> s-start-tab: "home";
+    in-out property <[NamedValue]> start-options;
+    in-out property <string> s-start-path: "";
+    in-out property <bool> s-restore-tabs: false;
+    in-out property <bool> s-tray: false;
+    in-out property <bool> s-global-shortcut: false;
+    in-out property <string> s-window-mode: "remember";
+    in-out property <bool> s-confirm-delete: true;
+    in-out property <string> s-view: "details";
+    in-out property <bool> s-show-ext: true;
+    in-out property <bool> s-show-hidden: false;
+    in-out property <bool> s-remember-layouts: true;
+    in-out property <bool> s-folder-sizes: true;
+    in-out property <bool> s-auto-expand-tree: false;
+    in-out property <bool> s-auto-fit-cols: false;
+    in-out property <string> s-date-fmt: "auto";
+    in-out property <string> s-date-custom: "dd/MM/yyyy HH:mm";
+    in-out property <string> s-time-fmt: "auto";
+    in-out property <bool> s-seconds: false;
+    in-out property <string> s-date-sample: "";
+    in-out property <[NamedValue]> date-formats;
+    in-out property <[MenuToggle]> menu-toggles;
+    in-out property <[CustomCmd]> custom-cmds;
+    in-out property <[NamedValue]> random-styles;
+    in-out property <string> s-version: "2.0.0";
+    in-out property <string> s-cache-text: "";
+    in-out property <[ColInfo]> column-list;
+    in-out property <[NamedValue]> tag-names;
+}

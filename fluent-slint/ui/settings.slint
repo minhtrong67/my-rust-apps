@@ -1,0 +1,333 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconButton, FButton, Switch, Check, Seg, Field, Dropdown, Stepper, Modal, SettingRow, SectionTitle, Hint, Divider } from "widgets.slint";
+import { NamedValue } from "types.slint";
+import { State } from "state.slint";
+import { Backend, Tr } from "backend.slint";
+
+component ToggleRow inherits SettingRow {
+    in property <string> key;
+    in property <bool> on;
+    Rectangle {
+        width: 44px;
+        Switch { checked: root.on; y: (parent.height - self.height) / 2; toggled(c) => { Backend.setting(root.key, c ? "1" : "0"); } }
+    }
+}
+
+component NavTab inherits Rectangle {
+    in property <string> id;
+    in property <string> icon;
+    in property <string> label;
+    height: 40px;
+    border-radius: Theme.r-ctl;
+    background: State.s-panel == root.id ? Theme.hover.with-alpha(0.12) : (ta.has-hover ? Theme.hover : transparent);
+    if State.s-panel == root.id: Rectangle { x: 0; y: 12px; width: 3px; height: 16px; border-radius: 1.5px; background: Theme.accent; }
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 10px;
+        Icon { name: root.icon; size: 18px; y: (parent.height - self.height) / 2; }
+        Text { text: root.label; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; }
+    }
+    ta := TouchArea { clicked => { State.s-panel = root.id; } }
+}
+
+component Col inherits VerticalLayout {
+    padding-right: 12px;
+    spacing: 8px;
+}
+
+export component SettingsDialog inherits Modal {
+    title: Tr.t("settings.title");
+    icon: "settings";
+    w: 920px;
+    h: 660px;
+    closed => { Backend.close-modal(); }
+    property <string> c-label;
+    property <string> c-program;
+    property <string> c-args: "{path}";
+    property <string> c-scope: "file";
+    property <string> r-label;
+    property <string> r-pattern;
+    HorizontalLayout {
+        spacing: 8px;
+        padding: 8px;
+        padding-top: 0px;
+        Rectangle {
+            width: 210px;
+            VerticalLayout {
+                spacing: 2px;
+                NavTab { id: "appearance"; icon: "palette"; label: Tr.t("settings.appearance"); }
+                NavTab { id: "general"; icon: "sliders"; label: Tr.t("settings.general"); }
+                NavTab { id: "files"; icon: "folder-open"; label: Tr.t("settings.files"); }
+                NavTab { id: "menu"; icon: "menu"; label: Tr.t("settings.menu"); }
+                NavTab { id: "about"; icon: "info"; label: Tr.t("settings.about"); }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            // ------------------------------------------------ Appearance
+            if State.s-panel == "appearance": ScrollView {
+                Col {
+                SectionTitle { text: Tr.t("settings.theme"); }
+                SettingRow {
+                    icon: "sun";
+                    title: Tr.t("settings.theme");
+                    desc: Tr.t("settings.d.theme");
+                    Seg {
+                        width: 270px;
+                        options: [{ id: "light", label: Tr.t("settings.light") }, { id: "dark", label: Tr.t("settings.dark") }, { id: "system", label: Tr.t("settings.system") }];
+                        value: State.s-theme;
+                        picked(v) => { Backend.setting("theme", v); }
+                    }
+                }
+                SectionTitle { text: Tr.t("settings.color"); }
+                Rectangle {
+                    height: 168px;
+                    background: Theme.surface-low;
+                    border-radius: Theme.r-surf;
+                    border-width: 1px;
+                    border-color: Theme.outline-variant;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            FButton { label: Tr.t("settings.auto"); icon: State.s-seed == "auto" ? "check" : "sparkle"; tone: State.s-seed == "auto" ? "primary" : "tonal"; clicked => { Backend.setting("seed", "auto"); } }
+                            Field { width: 200px; text: State.s-custom-hex; placeholder: "#0078D4"; accepted(t) => { Backend.setting("seed", t); } }
+                        }
+                        Rectangle {
+                            height: 76px;
+                            for s[i] in State.palette: Rectangle {
+                                x: mod(i, 11) * 62px;
+                                y: floor(i / 11) * 38px;
+                                width: 54px;
+                                height: 32px;
+                                border-radius: 4px;
+                                background: s.hex;
+                                border-width: Theme.accent == s.hex && State.s-seed != "auto" ? 2px : 0px;
+                                border-color: Theme.on-surface;
+                                TouchArea { mouse-cursor: pointer; clicked => { Backend.setting("seed", "#" + s.name); } }
+                            }
+                        }
+                    }
+                }
+                ToggleRow { icon: "palette"; title: Tr.t("settings.colorIcons"); desc: Tr.t("settings.d.colorIcons"); key: "colorIcons"; on: State.colorful-icons; }
+                SectionTitle { text: Tr.t("settings.font"); }
+                SettingRow {
+                    icon: "file-text";
+                    title: Tr.t("settings.font");
+                    desc: Tr.t("settings.d.font");
+                    Dropdown { width: 200px; options: State.fonts; value: State.s-font; picked(v) => { Backend.setting("font", v); } }
+                }
+                SettingRow {
+                    title: Tr.t("settings.uiFont");
+                    desc: Tr.t("settings.d.uiFont");
+                    Stepper { value: State.s-ui-font; min: 11; max: 20; changed-to(v) => { Backend.setting("uiFont", "" + v); } }
+                }
+                SettingRow {
+                    title: Tr.t("settings.listFont");
+                    desc: Tr.t("settings.d.listFont");
+                    Stepper { value: State.s-list-font; min: 11; max: 22; changed-to(v) => { Backend.setting("listFont", "" + v); } }
+                }
+                SettingRow {
+                    title: Tr.t("settings.density");
+                    desc: Tr.t("settings.d.density");
+                    Seg {
+                        width: 240px;
+                        options: [{ id: "comfortable", label: Tr.t("settings.comfortable") }, { id: "compact", label: Tr.t("settings.compact") }];
+                        value: State.s-density;
+                        picked(v) => { Backend.setting("density", v); }
+                    }
+                }
+                }
+            }
+            // ------------------------------------------------ General
+            if State.s-panel == "general": ScrollView {
+                Col {
+                SettingRow {
+                    icon: "globe";
+                    title: Tr.t("settings.language");
+                    desc: Tr.t("settings.d.language");
+                    Seg {
+                        width: 220px;
+                        options: [{ id: "en", label: Tr.t("settings.langEn") }, { id: "vi", label: Tr.t("settings.langVi") }];
+                        value: State.s-lang;
+                        picked(v) => { Backend.setting("lang", v); }
+                    }
+                }
+                SettingRow {
+                    icon: "home";
+                    title: Tr.t("settings.startTab");
+                    desc: Tr.t("settings.d.startTab");
+                    Dropdown { width: 180px; options: State.start-options; value: State.s-start-tab; picked(v) => { Backend.setting("startTab", v); } }
+                }
+                if State.s-start-tab == "custom": SettingRow {
+                    title: Tr.t("start.path");
+                    Field { width: 260px; text: State.s-start-path; accepted(t) => { Backend.setting("startPath", t); } }
+                }
+                ToggleRow { title: Tr.t("settings.restoreTabs"); desc: Tr.t("settings.d.restoreTabs"); key: "restoreTabs"; on: State.s-restore-tabs; }
+                ToggleRow { title: Tr.t("settings.dual"); desc: Tr.t("settings.d.dual"); key: "dualPane"; on: State.dual; }
+                ToggleRow { title: Tr.t("settings.tray"); desc: Tr.t("settings.d.tray"); key: "tray"; on: State.s-tray; }
+                ToggleRow { title: Tr.t("settings.shortcut"); desc: Tr.t("settings.d.shortcut"); key: "globalShortcut"; on: State.s-global-shortcut; }
+                ToggleRow { title: Tr.t("view.checks"); key: "confirmDelete"; on: State.s-confirm-delete; desc: Tr.t("settings.safety"); }
+                SettingRow {
+                    title: Tr.t("settings.windowOnStart");
+                    desc: Tr.t("settings.d.windowStart");
+                    Seg {
+                        width: 300px;
+                        options: [{ id: "remember", label: Tr.t("settings.winRemember") }, { id: "maximized", label: Tr.t("settings.winMax") }];
+                        value: State.s-window-mode;
+                        picked(v) => { Backend.setting("windowMode", v); }
+                    }
+                }
+                SettingRow {
+                    title: Tr.t("settings.clearCache");
+                    desc: State.s-cache-text;
+                    FButton { label: Tr.t("settings.clearCacheBtn"); icon: "trash"; clicked => { Backend.clear-cache(); } }
+                }
+                SettingRow {
+                    title: Tr.t("settings.quick");
+                    desc: Tr.t("settings.d.quick");
+                    FButton { label: Tr.t("settings.quickRestore"); icon: "refresh"; clicked => { Backend.setting("restoreQuick", "1"); } }
+                }
+                SettingRow {
+                    title: Tr.t("settings.resetBtn");
+                    desc: Tr.t("settings.d.reset");
+                    FButton { label: Tr.t("settings.resetBtn"); icon: "undo"; tone: "danger"; clicked => { Backend.reset-settings(); } }
+                }
+                }
+            }
+            // ------------------------------------------------ Files & view
+            if State.s-panel == "files": ScrollView {
+                Col {
+                SettingRow {
+                    icon: "list";
+                    title: Tr.t("settings.defaultView");
+                    desc: Tr.t("settings.d.view");
+                    Seg {
+                        width: 340px;
+                        options: [{ id: "details", label: Tr.t("view.details") }, { id: "small", label: Tr.t("view.small") }, { id: "grid", label: Tr.t("view.medium") }, { id: "large", label: Tr.t("view.large") }];
+                        value: State.s-view;
+                        picked(v) => { Backend.setting("view", v); }
+                    }
+                }
+                ToggleRow { title: Tr.t("view.ext"); key: "showExt"; on: State.s-show-ext; }
+                ToggleRow { title: Tr.t("view.hidden"); key: "showHidden"; on: State.s-show-hidden; }
+                ToggleRow { title: Tr.t("view.checks"); key: "showChecks"; on: State.show-checks; }
+                ToggleRow { title: Tr.t("view.nav"); key: "showNav"; on: State.show-nav; }
+                ToggleRow { title: Tr.t("view.detailsPane"); key: "showDetails"; on: State.show-details; }
+                ToggleRow { title: Tr.t("settings.layout"); key: "rememberLayouts"; on: State.s-remember-layouts; }
+                ToggleRow { title: Tr.t("settings.autoFitCols"); desc: Tr.t("settings.d.autoFitCols"); key: "autoFitCols"; on: State.s-auto-fit-cols; }
+                ToggleRow { title: "Thumbnails"; key: "thumbnails"; on: State.thumbs; }
+                ToggleRow { title: "Folder sizes"; key: "folderSizes"; on: State.s-folder-sizes; }
+                SectionTitle { text: Tr.t("settings.columns"); }
+                for c in State.column-list: ToggleRow { title: c.label; key: "col:" + c.id; on: c.on; }
+                SectionTitle { text: Tr.t("settings.datetime"); }
+                SettingRow {
+                    title: Tr.t("settings.dateFmt");
+                    desc: Tr.t("settings.d.dateFmt") + "  " + State.s-date-sample;
+                    Dropdown { width: 200px; options: State.date-formats; value: State.s-date-fmt; picked(v) => { Backend.setting("dateFmt", v); } }
+                }
+                if State.s-date-fmt == "custom": SettingRow {
+                    title: Tr.t("date.custom");
+                    desc: Tr.t("date.hint");
+                    Field { width: 240px; text: State.s-date-custom; accepted(t) => { Backend.setting("dateCustom", t); } }
+                }
+                SettingRow {
+                    title: Tr.t("settings.timeFmt");
+                    desc: Tr.t("settings.d.timeFmt");
+                    Seg {
+                        width: 240px;
+                        options: [{ id: "auto", label: Tr.t("time.auto") }, { id: "12", label: "12h" }, { id: "24", label: "24h" }];
+                        value: State.s-time-fmt;
+                        picked(v) => { Backend.setting("timeFmt", v); }
+                    }
+                }
+                ToggleRow { title: Tr.t("settings.seconds"); desc: Tr.t("settings.d.seconds"); key: "seconds"; on: State.s-seconds; }
+                }
+            }
+            // ------------------------------------------------ Context menu
+            if State.s-panel == "menu": ScrollView {
+                Col {
+                Hint { text: Tr.t("menu.hint"); }
+                for m in State.menu-toggles: ToggleRow { title: m.group + " - " + m.label; key: "menu:" + m.id; on: m.on; }
+                SectionTitle { text: Tr.t("menu.custom"); }
+                for c in State.custom-cmds: SettingRow {
+                    title: c.label;
+                    desc: c.program + " " + c.args + "  [" + c.scope + "]";
+                    IconButton { icon: "trash"; tint: Theme.error; y: 12px; clicked => { Backend.custom-remove(c.id); } }
+                }
+                Rectangle {
+                    height: 150px;
+                    background: Theme.surface-low;
+                    border-radius: Theme.r-surf;
+                    border-width: 1px;
+                    border-color: Theme.outline-variant;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        HorizontalLayout { spacing: 8px; Field { text <=> root.c-label; placeholder: Tr.t("menu.label"); } Field { text <=> root.c-program; placeholder: Tr.t("menu.program"); } }
+                        Field { text <=> root.c-args; placeholder: Tr.t("menu.args"); }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Seg {
+                                options: [{ id: "file", label: Tr.t("menu.file") }, { id: "folder", label: Tr.t("menu.folder") }, { id: "bg", label: Tr.t("menu.bg") }];
+                                value: root.c-scope;
+                                picked(v) => { root.c-scope = v; }
+                            }
+                            FButton { label: Tr.t("menu.add"); icon: "plus"; tone: "primary"; clicked => { Backend.custom-add(root.c-label, root.c-program, root.c-args, root.c-scope); root.c-label = ""; root.c-program = ""; } }
+                        }
+                    }
+                }
+                SectionTitle { text: Tr.t("menu.random"); }
+                Hint { text: Tr.t("menu.random.hint"); }
+                for r in State.random-styles: SettingRow {
+                    title: r.label;
+                    desc: r.id;
+                    IconButton { icon: "trash"; tint: Theme.error; y: 12px; clicked => { Backend.random-remove(r.id); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Field { text <=> root.r-label; placeholder: Tr.t("menu.random.name"); }
+                    Field { text <=> root.r-pattern; placeholder: Tr.t("menu.random.example"); }
+                    FButton { label: Tr.t("menu.random.add"); icon: "plus"; tone: "primary"; clicked => { Backend.random-add(root.r-label, root.r-pattern); root.r-label = ""; root.r-pattern = ""; } }
+                }
+                FButton { label: Tr.t("menu.reset"); icon: "undo"; clicked => { Backend.menu-reset(); } }
+                }
+            }
+            // ------------------------------------------------ About
+            if State.s-panel == "about": ScrollView {
+                Col {
+                Rectangle {
+                    height: 150px;
+                    background: Theme.surface-low;
+                    border-radius: Theme.r-surf;
+                    border-width: 1px;
+                    border-color: Theme.outline-variant;
+                    HorizontalLayout {
+                        padding: 20px;
+                        spacing: 20px;
+                        Image { source: @image-url("../assets/icon.png"); width: 96px; height: 96px; y: (parent.height - self.height) / 2; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text { text: "Fluent File"; font-size: 24px * Theme.scale; font-weight: 700; color: Theme.on-surface; }
+                            Text { text: Tr.t("about.version") + " " + State.s-version + "  -  Rust + Slint"; color: Theme.on-variant; font-size: Theme.fs; }
+                            Text { text: Tr.t("about.desc"); color: Theme.on-variant; font-size: Theme.fs; wrap: word-wrap; }
+                        }
+                    }
+                }
+                SettingRow { icon: "info"; title: Tr.t("about.author"); desc: "minhtrong67 - " + Tr.t("about.authorDesc"); }
+                SettingRow { icon: "file-text"; title: Tr.t("about.license"); desc: "MIT - " + Tr.t("about.licenseDesc"); }
+                SettingRow {
+                    icon: "globe";
+                    title: Tr.t("about.source");
+                    desc: "github.com/minhtrong67/my-tauri-apps";
+                    FButton { label: Tr.t("cmd.open"); icon: "external"; clicked => { Backend.open-url("https://github.com/minhtrong67/my-tauri-apps"); } }
+                }
+                }
+            }
+        }
+    }
+}

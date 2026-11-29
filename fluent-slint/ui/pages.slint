@@ -1,0 +1,211 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconButton, FButton, Bar, Chip } from "widgets.slint";
+import { Place, DriveCard, RecentRow } from "types.slint";
+import { State } from "state.slint";
+import { Backend, Tr } from "backend.slint";
+import { FolderGlyph } from "fileviews.slint";
+
+component PlaceCardView inherits Rectangle {
+    in property <Place> place;
+    in property <int> pane;
+    in property <length> idx-delay: 0px;
+    border-radius: Theme.r-surf;
+    background: ta.has-hover ? Theme.surface-low.brighter(0.05) : Theme.surface-low;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.outline : Theme.outline-variant;
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 12px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            y: (parent.height - self.height) / 2;
+            if place.folder: FolderGlyph { s: 38px; x: 1px; y: 1px; }
+            if !place.folder: Rectangle {
+                border-radius: 6px;
+                background: place.color.with-alpha(0.16);
+                Icon { name: place.icon; size: 20px; tint: place.color; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text { text: place.label; color: Theme.on-surface; font-size: Theme.fs; overflow: elide; }
+            Text { text: place.sub; color: Theme.on-variant; font-size: Theme.fs-small; overflow: elide; }
+        }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                Backend.quick-context(root.place.key, root.place.path, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        clicked => { Backend.navigate(root.pane, root.place.path); }
+    }
+}
+
+component PlaceGrid inherits Rectangle {
+    in property <[Place]> items;
+    in property <int> pane;
+    in property <length> card-w: 216px;
+    in property <length> card-h: 62px;
+    property <int> cols: max(1, floor(self.width / (card-w + 10px)));
+    height: ceil(items.length / cols) * (card-h + 10px);
+    for it[i] in root.items: PlaceCardView {
+        x: mod(i, root.cols) * ((root.width - 10px * (root.cols - 1)) / root.cols + 10px);
+        y: floor(i / root.cols) * (root.card-h + 10px);
+        width: (root.width - 10px * (root.cols - 1)) / root.cols;
+        height: root.card-h;
+        place: it;
+        pane: root.pane;
+    }
+}
+
+component DriveCardView inherits Rectangle {
+    in property <DriveCard> drive;
+    in property <int> pane;
+    border-radius: Theme.r-surf;
+    background: ta.has-hover ? Theme.surface-low.brighter(0.05) : Theme.surface-low;
+    border-width: 1px;
+    border-color: Theme.outline-variant;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        Icon { name: "hard-drive"; size: 36px; tint: Theme.accent; y: (parent.height - self.height) / 2; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text { text: drive.label; color: Theme.on-surface; font-size: Theme.fs; overflow: elide; }
+            Bar { value: drive.used-pct / 100.0; warn: drive.full; }
+            Text { text: drive.free-text; color: Theme.on-variant; font-size: Theme.fs-small; overflow: elide; }
+        }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                Backend.sidebar-context(root.pane, root.drive.path, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        double-clicked => { Backend.navigate(root.pane, root.drive.path); }
+        clicked => { Backend.activate-pane(root.pane); }
+    }
+}
+
+component DriveGrid inherits Rectangle {
+    in property <[DriveCard]> items;
+    in property <int> pane;
+    property <int> cols: max(1, floor(self.width / 282px));
+    height: ceil(items.length / cols) * 90px;
+    for d[i] in root.items: DriveCardView {
+        x: mod(i, root.cols) * ((root.width - 12px * (root.cols - 1)) / root.cols + 12px);
+        y: floor(i / root.cols) * 90px;
+        width: (root.width - 12px * (root.cols - 1)) / root.cols;
+        height: 78px;
+        drive: d;
+        pane: root.pane;
+    }
+}
+
+component H3 inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> extra;
+    height: 28px;
+    spacing: 8px;
+    Icon { name: root.icon; size: 16px; tint: Theme.accent; y: (parent.height - self.height) / 2; }
+    Text { text: root.text; color: Theme.on-surface; font-size: Theme.fs; font-weight: 600; vertical-alignment: center; }
+    if root.extra != "": Text { text: root.extra; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; }
+}
+
+export component ThisPcPage inherits ScrollView {
+    in property <int> pane;
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        H3 { icon: "hard-drive"; text: Tr.t("sidebar.drives"); }
+        DriveGrid { items: State.drives; pane: root.pane; }
+    }
+}
+
+export component HomePage inherits ScrollView {
+    in property <int> pane;
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        Rectangle {
+            height: 128px;
+            border-radius: Theme.r-surf;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            background: @linear-gradient(120deg, Theme.accent.with-alpha(0.22) 0%, Theme.surface-low 70%);
+            HorizontalLayout {
+                padding: 24px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    Text { text: State.today; color: Theme.on-variant; font-size: Theme.fs; }
+                    Text { text: State.greeting; color: Theme.on-surface; font-size: 28px * Theme.scale; font-weight: 600; overflow: elide; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Chip { icon: "hard-drive"; label: State.home-drives-chip; }
+                        Chip { icon: "clock"; label: State.home-recent-chip; }
+                    }
+                }
+                FButton {
+                    tone: "primary";
+                    icon: "command";
+                    label: Tr.t("home.palette") + "   Ctrl+K";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { Backend.open-palette(); }
+                }
+            }
+        }
+        H3 { icon: "star"; text: Tr.t("home.quick"); extra: State.home-places.length; }
+        PlaceGrid { items: State.home-places; pane: root.pane; }
+        if State.frequent.length > 0: H3 { icon: "clock"; text: Tr.t("home.frequent"); extra: State.frequent.length; }
+        if State.frequent.length > 0: PlaceGrid { items: State.frequent; pane: root.pane; }
+        if State.tag-list.length > 0: H3 { icon: "tag"; text: Tr.t("home.tags"); }
+        if State.tag-list.length > 0: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for t in State.tag-list: Chip { label: t.label; dot: t.id == "star" ? #FFB900 : t.id == "red" ? #E74856 : t.id == "orange" ? #F7630C : t.id == "green" ? #10893E : t.id == "blue" ? #0078D4 : #8764B8; clicked => { Backend.cmd("tag-filter|" + t.id); } }
+        }
+        HorizontalLayout {
+            height: 28px;
+            H3 { icon: "clock"; text: Tr.t("home.recent"); extra: State.recent.length; }
+            if State.recent.length > 0: FButton { tone: "text"; icon: "trash"; label: Tr.t("home.clear"); clicked => { Backend.cmd("recent-clear"); } }
+        }
+        Rectangle {
+            height: State.recent.length == 0 ? 72px : State.recent.length * 40px + 8px;
+            border-radius: Theme.r-surf;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            if State.recent.length == 0: Text { text: Tr.t("home.noRecent"); color: Theme.on-variant; horizontal-alignment: center; vertical-alignment: center; }
+            VerticalLayout {
+                padding: 4px;
+                for r in State.recent: Rectangle {
+                    height: 40px;
+                    border-radius: 4px;
+                    background: rta.has-hover ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 8px;
+                        spacing: 12px;
+                        Icon { name: r.icon; size: 20px; y: (parent.height - self.height) / 2; }
+                        Text { text: r.name; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; overflow: elide; horizontal-stretch: 2; }
+                        Text { text: r.parent; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 2; }
+                        Text { text: r.when; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; }
+                        IconButton { icon: "folder-open"; size: 28px; clicked => { Backend.cmd("recent-folder|" + r.path); } }
+                        IconButton { icon: "x"; size: 28px; clicked => { Backend.cmd("recent-remove|" + r.path); } }
+                    }
+                    rta := TouchArea { clicked => { Backend.cmd("recent-open|" + r.path); } }
+                }
+            }
+        }
+        H3 { icon: "hard-drive"; text: Tr.t("sidebar.drives"); extra: State.drives.length; }
+        DriveGrid { items: State.drives; pane: root.pane; }
+    }
+}

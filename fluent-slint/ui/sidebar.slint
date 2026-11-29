@@ -1,0 +1,115 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, Divider } from "widgets.slint";
+import { State } from "state.slint";
+import { Backend, Tr } from "backend.slint";
+import { FolderGlyph } from "fileviews.slint";
+
+component NavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <color> tint: Theme.on-surface;
+    in property <bool> current: false;
+    in property <bool> folder: false;
+    in property <int> depth: 0;
+    in property <bool> expandable: false;
+    in property <bool> expanded: false;
+    callback clicked();
+    callback toggled();
+    callback context(length, length);
+    height: 34px;
+    border-radius: Theme.r-ctl;
+    background: current ? Theme.hover.with-alpha(0.12) : (ta.has-hover ? Theme.hover : transparent);
+    if root.current: Rectangle { x: 0; y: (parent.height - self.height) / 2; width: 3px; height: 16px; border-radius: 1.5px; background: Theme.accent; }
+    HorizontalLayout {
+        padding-left: 8px + root.depth * 14px;
+        padding-right: 8px;
+        spacing: 8px;
+        Rectangle {
+            width: 18px;
+            if root.expandable: Icon { name: root.expanded ? "chevron-down" : "chevron-right"; size: 12px; tint: Theme.on-variant; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            if root.expandable: TouchArea { clicked => { root.toggled(); } }
+        }
+        Rectangle {
+            width: 20px;
+            if root.folder: FolderGlyph { s: 18px; y: (parent.height - self.height) / 2; }
+            if !root.folder: Icon { name: root.icon; size: 18px; tint: root.tint; y: (parent.height - self.height) / 2; }
+        }
+        Text { text: root.label; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+    }
+    ta := TouchArea {
+        x: 22px + root.depth * 14px;
+        width: parent.width - self.x;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+component Section inherits Text {
+    color: Theme.on-variant;
+    font-size: Theme.fs-small;
+    font-weight: 600;
+    height: 28px;
+    vertical-alignment: bottom;
+}
+
+export component Sidebar inherits Rectangle {
+    in property <string> current;
+    in property <bool> home-active;
+    background: transparent;
+    ScrollView {
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            NavItem {
+                icon: "home";
+                label: Tr.t("place.home");
+                tint: State.colorful-icons ? #5AA6FF : Theme.on-surface;
+                current: root.home-active;
+                clicked => { Backend.navigate(State.active-pane, "@home"); }
+            }
+            Section { text: Tr.t("sidebar.quick"); }
+            for q in State.quick: NavItem {
+                icon: q.icon;
+                label: q.label;
+                folder: q.folder;
+                tint: State.colorful-icons ? q.color : Theme.on-surface;
+                current: q.path == root.current;
+                clicked => { Backend.navigate(State.active-pane, q.path); }
+                context(x, y) => { Backend.quick-context(q.key, q.path, x, y); }
+            }
+            Section { text: Tr.t("sidebar.thispc"); }
+            NavItem {
+                icon: "monitor";
+                label: Tr.t("place.thispc");
+                tint: State.colorful-icons ? #54B0FF : Theme.on-surface;
+                current: root.current == "";
+                clicked => { Backend.navigate(State.active-pane, ""); }
+            }
+            for t in State.tree: NavItem {
+                icon: t.icon;
+                label: t.label;
+                depth: t.depth;
+                tint: t.color;
+                folder: t.icon == "folder";
+                expandable: t.expandable;
+                expanded: t.expanded;
+                current: t.current;
+                clicked => { Backend.navigate(State.active-pane, t.path); }
+                toggled => { Backend.sidebar-toggle(t.path); }
+                context(x, y) => { Backend.sidebar-context(State.active-pane, t.path, x, y); }
+            }
+            Rectangle { height: 8px; }
+            Divider { }
+            Rectangle { height: 4px; }
+            if State.recycle-visible: NavItem {
+                icon: "trash";
+                label: Tr.t("place.recycle");
+                tint: State.colorful-icons ? #62D184 : Theme.on-surface;
+                clicked => { Backend.open-recycle(); }
+            }
+        }
+    }
+}

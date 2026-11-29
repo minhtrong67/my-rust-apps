@@ -1,0 +1,308 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconButton, Divider, Field, Hint } from "widgets.slint";
+import { PaneData } from "types.slint";
+import { State } from "state.slint";
+import { Backend, Tr } from "backend.slint";
+import { DetailsRow, GridRowView, Cell } from "fileviews.slint";
+import { HomePage, ThisPcPage } from "pages.slint";
+
+component TabItem inherits Rectangle {
+    in property <string> title;
+    in property <string> icon;
+    in property <bool> active;
+    in property <bool> closable;
+    callback picked();
+    callback closed();
+    callback menu(length, length);
+    height: 34px;
+    min-width: 110px;
+    max-width: 200px;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    background: active ? Theme.surface : (ta.has-hover ? Theme.hover : transparent);
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 8px;
+        Icon { name: root.icon; size: 16px; tint: root.active ? Theme.accent : Theme.on-variant; y: (parent.height - self.height) / 2; }
+        Text { text: root.title; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        if root.closable: IconButton { icon: "x"; size: 24px; icon-size: 12px; y: (parent.height - self.height) / 2; clicked => { root.closed(); } }
+    }
+    if root.active: Rectangle { x: 10px; y: 0px; width: parent.width - 20px; height: 2px; background: Theme.accent; }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.closed(); }
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+        clicked => { root.picked(); }
+    }
+}
+
+component HeaderCell inherits Rectangle {
+    in property <string> label;
+    in property <string> key;
+    in property <string> sort-key;
+    in property <bool> asc;
+    in property <bool> resizable: true;
+    in property <bool> right-align: false;
+    callback clicked();
+    callback resize(length);
+    callback fit();
+    callback context(length, length);
+    background: ta.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        alignment: root.right-align ? end : start;
+        Text { text: root.label; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; }
+        if root.key == root.sort-key: Icon { name: root.asc ? "chevron-up" : "chevron-down"; size: 12px; tint: Theme.on-variant; y: (parent.height - self.height) / 2; }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+        clicked => { root.clicked(); }
+    }
+    if root.resizable: Rectangle {
+        x: 0;
+        width: 6px;
+        background: grip.has-hover || grip.pressed ? Theme.accent.with-alpha(0.6) : transparent;
+        grip := TouchArea {
+            mouse-cursor: col-resize;
+            moved => {
+                if self.mouse-x != self.pressed-x { root.resize(-(self.mouse-x - self.pressed-x)); }
+            }
+            double-clicked => { root.fit(); }
+        }
+    }
+}
+
+export component FilePane inherits Rectangle {
+    in property <PaneData> p;
+    in property <int> idx;
+    in property <bool> is-active: true;
+    property <bool> editing-address: false;
+    callback grid-cols-changed(int);
+    property <bool> pane-hot: State.dragging && State.ptr-x >= self.absolute-position.x && State.ptr-x <= self.absolute-position.x + self.width && State.ptr-y >= self.absolute-position.y && State.ptr-y <= self.absolute-position.y + self.height;
+    changed pane-hot => {
+        if self.pane-hot { State.drop-pane = root.idx; } else if State.drop-pane == root.idx { State.drop-pane = -1; }
+    }
+    // the number of icon columns follows the width of the pane
+    property <int> gcols: max(1, floor((self.width - 36px) / Cell.w(p.view)));
+    changed gcols => { root.grid-cols-changed(self.gcols); }
+    init => { root.grid-cols-changed(self.gcols); }
+    background: Theme.base;
+    clip: true;
+
+    VerticalLayout {
+        // ---------------------------------------------------------------- tabs
+        Rectangle {
+            height: 36px;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-top: 2px;
+                spacing: 2px;
+                alignment: start;
+                for t[i] in root.p.tabs: TabItem {
+                    title: t.title;
+                    icon: t.icon;
+                    active: t.active;
+                    closable: root.p.tabs.length > 1;
+                    picked => { Backend.switch-tab(root.idx, i); }
+                    closed => { Backend.close-tab(root.idx, i); }
+                    menu(x, y) => { Backend.tab-menu(root.idx, i, x, y); }
+                }
+                IconButton { icon: "plus"; size: 28px; icon-size: 14px; y: 3px; clicked => { Backend.new-tab(root.idx); } }
+            }
+        }
+        // ---------------------------------------------------------------- navigation bar
+        Rectangle {
+            height: 48px;
+            background: Theme.surface;
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+            border-width: 1px;
+            border-color: root.is-active && State.dual ? Theme.accent.with-alpha(0.7) : Theme.outline-variant;
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 4px;
+                IconButton { icon: "arrow-left"; enabled: root.p.can-back; clicked => { Backend.go-back(root.idx); } right-clicked => { Backend.history-menu(root.idx, true, self.absolute-position.x, self.absolute-position.y + 32px); } }
+                IconButton { icon: "arrow-right"; enabled: root.p.can-fwd; clicked => { Backend.go-forward(root.idx); } right-clicked => { Backend.history-menu(root.idx, false, self.absolute-position.x, self.absolute-position.y + 32px); } }
+                IconButton { icon: "arrow-up"; enabled: root.p.can-up; clicked => { Backend.go-up(root.idx); } }
+                IconButton { icon: "refresh"; clicked => { Backend.refresh(root.idx); } }
+                // address bar: breadcrumbs, click the empty part to type a path
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 120px;
+                    border-radius: Theme.r-ctl;
+                    background: Theme.control;
+                    border-width: 1px;
+                    border-color: addr.has-focus ? Theme.accent : Theme.outline-variant;
+                    clip: true;
+                    if !root.editing-address: HorizontalLayout {
+                        padding-left: 8px;
+                        spacing: 0px;
+                        alignment: start;
+                        Icon { name: root.p.mode == "home" ? "home" : "monitor"; size: 16px; y: (parent.height - self.height) / 2; }
+                        if root.p.mode == "home": Text { text: "  " + Tr.t("place.home"); color: Theme.on-surface; vertical-alignment: center; font-size: Theme.fs; }
+                        if root.p.mode == "pc": Text { text: "  " + Tr.t("place.thispc"); color: Theme.on-surface; vertical-alignment: center; font-size: Theme.fs; }
+                        if root.p.mode == "dir": Icon { name: "chevron-right"; size: 14px; tint: Theme.on-variant; y: (parent.height - self.height) / 2; }
+                        for c[i] in root.p.crumbs: HorizontalLayout {
+                            spacing: 0px;
+                            Rectangle {
+                                width: ct.preferred-width + 12px;
+                                border-radius: 4px;
+                                background: cta.has-hover ? Theme.hover : transparent;
+                                ct := Text { text: c.label; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; horizontal-alignment: center; }
+                                cta := TouchArea { clicked => { Backend.navigate(root.idx, c.path); } }
+                            }
+                            Rectangle {
+                                width: 20px;
+                                border-radius: 4px;
+                                background: sta.has-hover ? Theme.hover : transparent;
+                                Icon { name: "chevron-right"; size: 12px; tint: Theme.on-variant; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+                                sta := TouchArea { clicked => { Backend.crumb-menu(root.idx, c.path, self.absolute-position.x, self.absolute-position.y + 32px); } }
+                            }
+                        }
+                    }
+                    if !root.editing-address: TouchArea {
+                        x: 0;
+                        width: parent.width;
+                        z: -1;
+                        clicked => { root.editing-address = true; addr.text = root.p.path; addr.focus-input(); addr.select-all(); }
+                    }
+                    addr := Field {
+                        visible: root.editing-address;
+                        text: root.p.path;
+                        placeholder: Tr.t("address.placeholder");
+                        accepted(t) => { root.editing-address = false; Backend.navigate(root.idx, t); }
+                        escaped => { root.editing-address = false; State.focus-tick += 1; }
+                    }
+                }
+                Field {
+                    width: 240px;
+                    icon: "search";
+                    text: root.p.filter;
+                    placeholder: root.p.search-placeholder;
+                    edited(t) => { Backend.set-filter(root.idx, t); }
+                    accepted(t) => { Backend.deep-search(root.idx, t); }
+                    escaped => { Backend.clear-search(root.idx); State.focus-tick += 1; }
+                }
+            }
+        }
+        // ---------------------------------------------------------------- content
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            clip: true;
+            if root.p.search-label != "": Rectangle {
+                y: 0;
+                height: 30px;
+                z: 2;
+                background: Theme.accent.with-alpha(0.14);
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Icon { name: "search"; size: 14px; tint: Theme.accent; y: (parent.height - self.height) / 2; }
+                    Text { text: root.p.search-label; color: Theme.on-surface; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    IconButton { icon: "x"; size: 24px; icon-size: 12px; y: 3px; clicked => { Backend.clear-search(root.idx); } }
+                }
+            }
+            if root.p.mode == "home": HomePage { pane: root.idx; }
+            if root.p.mode == "pc": ThisPcPage { pane: root.idx; }
+            if root.p.mode == "dir": Rectangle {
+                y: root.p.search-label != "" ? 30px : 0px;
+                height: parent.height - self.y;
+                // ---- column header (details view only)
+                if root.p.view == "details": Rectangle {
+                    height: 30px;
+                    background: Theme.surface;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        if State.show-checks: Rectangle { width: 18px; }
+                        Rectangle { width: 24px; }
+                        HeaderCell {
+                            horizontal-stretch: 1;
+                            min-width: 80px;
+                            label: Tr.t("col.name");
+                            key: "name";
+                            sort-key: root.p.sort-key;
+                            asc: root.p.sort-asc;
+                            resizable: false;
+                            clicked => { Backend.sort-click(root.idx, "name"); }
+                            context(x, y) => { Backend.column-menu(x, y); }
+                        }
+                        if State.col-modified: HeaderCell { width: State.col-modified-w; label: Tr.t("col.modified"); key: "modified"; sort-key: root.p.sort-key; asc: root.p.sort-asc; clicked => { Backend.sort-click(root.idx, "modified"); } resize(d) => { Backend.resize-col("modified", State.col-modified-w + d); } fit => { Backend.fit-col("modified"); } context(x, y) => { Backend.column-menu(x, y); } }
+                        if State.col-created: HeaderCell { width: State.col-created-w; label: Tr.t("col.created"); key: "created"; sort-key: root.p.sort-key; asc: root.p.sort-asc; clicked => { Backend.sort-click(root.idx, "created"); } resize(d) => { Backend.resize-col("created", State.col-created-w + d); } fit => { Backend.fit-col("created"); } context(x, y) => { Backend.column-menu(x, y); } }
+                        if State.col-type: HeaderCell { width: State.col-type-w; label: Tr.t("col.type"); key: "type"; sort-key: root.p.sort-key; asc: root.p.sort-asc; clicked => { Backend.sort-click(root.idx, "type"); } resize(d) => { Backend.resize-col("type", State.col-type-w + d); } fit => { Backend.fit-col("type"); } context(x, y) => { Backend.column-menu(x, y); } }
+                        if State.col-size: HeaderCell { width: State.col-size-w; label: Tr.t("col.size"); key: "size"; sort-key: root.p.sort-key; asc: root.p.sort-asc; right-align: true; clicked => { Backend.sort-click(root.idx, "size"); } resize(d) => { Backend.resize-col("size", State.col-size-w + d); } fit => { Backend.fit-col("size"); } context(x, y) => { Backend.column-menu(x, y); } }
+                    }
+                    Divider { y: parent.height - 1px; }
+                }
+                // ---- empty background: right click / click clears the selection, dropping goes to this folder
+                Rectangle {
+                    TouchArea {
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                if e.button == PointerEventButton.left { Backend.activate-pane(root.idx); Backend.clear-selection(root.idx); State.focus-tick += 1; }
+                                else if e.button == PointerEventButton.right { Backend.bg-context(root.idx, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                                else if e.button == PointerEventButton.back { Backend.mouse-nav(false); }
+                                else if e.button == PointerEventButton.forward { Backend.mouse-nav(true); }
+                            }
+                        }
+                    }
+                }
+                if root.p.view == "details": ListView {
+                    y: 30px;
+                    x: 6px;
+                    width: parent.width - 12px;
+                    height: min(parent.height - 30px, root.p.rows.length * Theme.row-h);
+                    for r[i] in root.p.rows: DetailsRow { r: r; pane: root.idx; index: i; }
+                }
+                if root.p.view != "details": ListView {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    height: min(parent.height, root.p.grid-rows.length * Cell.h(root.p.view));
+                    for g[ri] in root.p.grid-rows: GridRowView { g: g; pane: root.idx; row-index: ri; view: root.p.view; }
+                }
+                if root.p.rows.length == 0 && root.p.grid-rows.length == 0 && !root.p.loading: Rectangle {
+                    y: 50px;
+                    height: 120px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        Icon { name: root.p.search-label != "" ? "search" : "folder-open"; size: 44px; tint: Theme.on-variant.with-alpha(0.6); x: (parent.width - self.width) / 2; }
+                        Text { text: root.p.empty-text; color: Theme.on-variant; horizontal-alignment: center; font-size: Theme.fs; }
+                    }
+                }
+            }
+            if root.p.loading: Rectangle {
+                y: 0;
+                height: 3px;
+                background: Theme.accent.with-alpha(0.25);
+                Rectangle { width: parent.width * 0.3; background: Theme.accent; x: mod(animation-tick() / 1ms, 1200) / 1200 * (parent.width * 1.3) - parent.width * 0.3; }
+            }
+        }
+        // ---------------------------------------------------------------- status bar
+        Rectangle {
+            height: 30px;
+            background: Theme.base;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 12px;
+                Text { text: root.p.status-left; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if root.p.drive-free != "": Text { text: root.p.drive-free; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; }
+                if root.p.mode == "dir": IconButton { icon: "list"; size: 24px; icon-size: 14px; active: root.p.view == "details"; y: 3px; clicked => { Backend.set-view(root.idx, "details"); } }
+                if root.p.mode == "dir": IconButton { icon: "grid"; size: 24px; icon-size: 14px; active: root.p.view != "details"; y: 3px; clicked => { Backend.set-view(root.idx, "grid"); } }
+            }
+        }
+    }
+}

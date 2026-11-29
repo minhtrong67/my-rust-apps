@@ -1,0 +1,126 @@
+// Data structures shared between Rust and the UI.
+
+export struct FileRow {
+    header: bool,          // a group header instead of a file
+    label: string,         // group header text
+    count: int,            // items in the group
+    name: string,
+    path: string,
+    ext: string,
+    is-dir: bool,
+    selected: bool,
+    focused: bool,
+    hidden: bool,
+    renaming: bool,
+    cut: bool,
+    size: string,
+    modified: string,
+    created: string,
+    kind: string,          // human readable type, e.g. "PNG image"
+    icon: string,          // generic icon name (see assets/icons)
+    icon-color: color,
+    thumb: image,
+    has-thumb: bool,
+    tags: int,             // bit mask: 1 star, 2 red, 4 orange, 8 green, 16 blue, 32 purple
+    custom-folder: bool,
+    folder-c1: color,
+    folder-c2: color,
+    folder-glyph: string,
+}
+
+export struct GridRow {
+    header: bool,
+    label: string,
+    count: int,
+    cells: [FileRow],
+}
+
+export struct TabInfo { title: string, icon: string, active: bool }
+export struct Crumb { label: string, path: string }
+
+export struct Place {
+    label: string,
+    sub: string,
+    path: string,
+    icon: string,
+    color: color,
+    folder: bool,
+    key: string,
+}
+
+export struct DriveCard {
+    label: string,
+    path: string,
+    used-pct: int,
+    free-text: string,
+    full: bool,
+}
+
+export struct TreeRow {
+    path: string,
+    label: string,
+    depth: int,
+    expanded: bool,
+    expandable: bool,
+    current: bool,
+    icon: string,
+    color: color,
+}
+
+export struct RecentRow { name: string, path: string, parent: string, when: string, icon: string }
+
+export struct MenuEntry {
+    id: string,
+    label: string,
+    kbd: string,
+    icon: string,
+    danger: bool,
+    sep: bool,
+    check: bool,
+    enabled: bool,
+    has-swatch: bool,
+    swatch: color,
+    submenu: bool,
+    title: bool,
+}
+
+export struct PaneData {
+    mode: string,            // "home" | "pc" | "dir" | "blank"
+    path: string,
+    loading: bool,
+    can-back: bool,
+    can-fwd: bool,
+    can-up: bool,
+    crumbs: [Crumb],
+    tabs: [TabInfo],
+    rows: [FileRow],
+    grid-rows: [GridRow],
+    view: string,            // details | small | grid | large
+    sort-key: string,
+    sort-asc: bool,
+    group-by: string,
+    kind-filter: string,
+    filter: string,
+    search-label: string,
+    status-left: string,
+    status-right: string,
+    empty-text: string,
+    selected-count: int,
+    drive-free: string,
+    search-placeholder: string,
+}
+
+export struct ToastItem { kind: string, msg: string }
+export struct PropRow { label: string, value: string }
+export struct PaletteItem { id: string, icon: string, label: string, sub: string }
+export struct RenamePreviewRow { from: string, to: string, bad: bool }
+export struct DupRow { header: bool, text: string, sub: string, path: string, checked: bool }
+export struct UsageRow { name: string, size: string, pct: float, path: string, is-dir: bool, color: color }
+export struct SwatchItem { hex: color, name: string }
+export struct NamedValue { id: string, label: string }
+export struct CustomCmd { id: string, label: string, program: string, args: string, scope: string }
+export struct SavedSearchRow { name: string, summary: string }
+export struct MenuToggle { id: string, label: string, on: bool, group: string }
+export struct StyleRow { id: string, label: string }
+export struct DlgButton { id: string, label: string, icon: string, tone: string }
+export struct ColInfo { id: string, label: string, on: bool }

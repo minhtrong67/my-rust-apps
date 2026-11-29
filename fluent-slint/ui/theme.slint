@@ -1,0 +1,51 @@
+// Microsoft Fluent colour roles (Windows 11 light / dark) + the user's accent colour.
+export global Theme {
+    in-out property <bool> dark: true;
+    in-out property <color> accent: #60CDFF;
+    in-out property <color> on-accent: #000000;
+    in-out property <float> scale: 1.0;          // UI text scale (uiFont / 14)
+    in-out property <float> list-scale: 1.0;     // file list text scale
+    in-out property <bool> compact: false;
+    in-out property <string> font: "";           // "" = system default
+
+    out property <color> surface: dark ? #272727 : #FBFBFB;
+    out property <color> surface-low: dark ? #2D2D2D : #F7F7F7;
+    out property <color> base: dark ? #202020 : #F3F3F3;
+    out property <color> surface-high: dark ? #2F2F2F : #FCFCFC;
+    out property <color> surface-highest: dark ? #3A3A3A : #E6E6E6;
+    out property <color> on-surface: dark ? #FFFFFF : #1A1A1A;
+    out property <color> on-variant: dark ? #C8C8C8 : #5C5C5C;
+    out property <color> outline: dark ? #8F8F8F : #8A8A8A;
+    out property <color> outline-variant: dark ? #3D3D3D : #E1E1E1;
+    out property <color> error: dark ? #FF99A4 : #C42B1C;
+    out property <color> on-error: dark ? #1A0004 : #FFFFFF;
+    out property <color> success: dark ? #6CCB5F : #0F7B0F;
+    out property <color> warning: dark ? #FCE100 : #9D5D00;
+    out property <color> folder: dark ? #FFCE3D : #F9B72E;
+    out property <color> control: dark ? #FFFFFF.with-alpha(0.06) : #FFFFFF.with-alpha(0.7);
+    out property <color> hover: on-surface.with-alpha(0.06);
+    out property <color> press: on-surface.with-alpha(0.04);
+    out property <color> select-bg: accent.with-alpha(dark ? 0.20 : 0.14);
+    out property <color> scrim: #000000.with-alpha(0.45);
+
+    // adaptive file-type colours (same palette as the web version)
+    out property <color> k-image: dark ? #6CCB8B : #2E9E5B;
+    out property <color> k-video: dark ? #FF74C0 : #D6409F;
+    out property <color> k-audio: dark ? #FF8A78 : #E0533D;
+    out property <color> k-archive: dark ? #E6B450 : #B7791F;
+    out property <color> k-doc: dark ? #6FA8FF : #2F6FDB;
+    out property <color> k-sheet: dark ? #5FD08B : #1E8A4C;
+    out property <color> k-slide: dark ? #FF9D5C : #D4571A;
+    out property <color> k-code: dark ? #B58CFF : #7A4FD1;
+    out property <color> k-exe: dark ? #9FB0C8 : #56657D;
+    out property <color> k-text: dark ? #C8C8C8 : #5C5C5C;
+    out property <color> k-file: dark ? #C8C8C8 : #5C5C5C;
+
+    // sizes
+    out property <length> fs: 14px * scale;
+    out property <length> fs-small: 12px * scale;
+    out property <length> fs-title: 20px * scale;
+    out property <length> row-h: (compact ? 28px : 36px) * list-scale;
+    out property <length> r-ctl: 4px;
+    out property <length> r-surf: 8px;
+}

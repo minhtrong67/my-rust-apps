@@ -1,0 +1,324 @@
+import { Theme } from "theme.slint";
+import { Icon, Check } from "widgets.slint";
+import { FileRow, GridRow } from "types.slint";
+import { State } from "state.slint";
+import { Backend } from "backend.slint";
+
+// Slint has no free functions, so shared helpers live in a global.
+export global Cell {
+    public pure function w(view: string) -> length { return view == "small" ? 104px : view == "large" ? 156px : 120px; }
+    public pure function h(view: string) -> length { return view == "small" ? 92px : view == "large" ? 160px : 118px; }
+    public pure function icon(view: string) -> length { return view == "small" ? 36px : view == "large" ? 96px : 60px; }
+    public pure function has-tag(mask: int, bit: int) -> bool { return mod(floor(mask / bit), 2) >= 1; }
+    public pure function tag-color(bit: int) -> color {
+        return bit == 1 ? #FFB900 : bit == 2 ? #E74856 : bit == 4 ? #F7630C : bit == 8 ? #10893E : bit == 16 ? #0078D4 : #8764B8;
+    }
+}
+
+export component FolderGlyph inherits Rectangle {
+    in property <length> s: 20px;
+    in property <color> c1: #FFE9A6;
+    in property <color> c2: #FFC83D;
+    in property <string> glyph: "";
+    width: s;
+    height: s;
+    Rectangle { x: s * 0.06; y: s * 0.14; width: s * 0.44; height: s * 0.26; border-radius: s * 0.07; background: c2.darker(0.25); }
+    Rectangle { x: s * 0.04; y: s * 0.24; width: s * 0.92; height: s * 0.62; border-radius: s * 0.09; background: c2.darker(0.2); }
+    Rectangle {
+        x: s * 0.04;
+        y: s * 0.36;
+        width: s * 0.92;
+        height: s * 0.52;
+        border-radius: s * 0.09;
+        background: @linear-gradient(180deg, c1 0%, c2 100%);
+    }
+    if root.glyph != "": Icon {
+        name: root.glyph;
+        size: root.s * 0.36;
+        x: (root.s - self.width) / 2;
+        y: root.s * 0.5;
+        tint: #00000099;
+    }
+}
+
+export component FileGlyph inherits Rectangle {
+    in property <FileRow> r;
+    in property <length> s: 20px;
+    width: s;
+    height: s;
+    if r.has-thumb: Image { source: r.thumb; width: root.s; height: root.s; image-fit: contain; }
+    if !r.has-thumb && r.is-dir: FolderGlyph { s: root.s; c1: r.folder-c1; c2: r.folder-c2; glyph: r.folder-glyph; }
+    if !r.has-thumb && !r.is-dir && root.s < 40px: Icon { name: r.icon; size: root.s * 0.9; tint: r.icon-color; x: root.s * 0.05; y: root.s * 0.05; }
+    if !r.has-thumb && !r.is-dir && root.s >= 40px: Rectangle {
+        x: root.s * 0.14;
+        width: root.s * 0.72;
+        height: root.s;
+        border-radius: root.s * 0.08;
+        background: r.icon-color.with-alpha(0.22);
+        border-width: 1px;
+        border-color: r.icon-color.with-alpha(0.5);
+        Icon { name: r.icon; size: parent.width * 0.6; tint: r.icon-color; x: (parent.width - self.width) / 2; y: parent.height * 0.34; }
+        Text {
+            text: r.ext;
+            font-size: root.s * 0.14;
+            color: r.icon-color;
+            x: 0;
+            y: parent.height * 0.1;
+            width: parent.width;
+            horizontal-alignment: center;
+            font-weight: 700;
+        }
+    }
+}
+
+export component TagDots inherits Rectangle {
+    in property <int> tags;
+    in property <length> dot: 8px;
+    height: dot;
+    width: dots.preferred-width;
+    dots := HorizontalLayout {
+        spacing: -2px;
+        for bit in [1, 2, 4, 8, 16, 32]: Rectangle {
+            width: Cell.has-tag(root.tags, bit) ? root.dot : 0px;
+            height: root.dot;
+            border-radius: root.dot / 2;
+            background: Cell.tag-color(bit);
+            border-width: Cell.has-tag(root.tags, bit) ? 1.5px : 0px;
+            border-color: Theme.surface;
+        }
+    }
+}
+
+// inline rename editor (used by list rows and grid cells)
+export component RenameBox inherits Rectangle {
+    in property <string> name;
+    in property <bool> is-dir;
+    in property <int> pane;
+    in property <string> path;
+    in property <bool> centered: false;
+    border-radius: 3px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.accent;
+    TextInput {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.name;
+        font-size: Theme.fs;
+        color: Theme.on-surface;
+        vertical-alignment: center;
+        horizontal-alignment: root.centered ? center : left;
+        single-line: true;
+        selection-background-color: Theme.accent.with-alpha(0.5);
+        selection-foreground-color: Theme.on-surface;
+        init => {
+            self.focus();
+            self.select-all();
+        }
+        changed has-focus => { State.typing = self.has-focus; }
+        accepted => {
+            Backend.rename-commit(root.pane, root.path, self.text);
+            State.focus-tick += 1;
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                Backend.rename-cancel(root.pane);
+                State.focus-tick += 1;
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// ---------------------------------------------------------------- details (list) row
+export component DetailsRow inherits Rectangle {
+    in property <FileRow> r;
+    in property <int> pane;
+    in property <int> index;
+    property <bool> hot: State.dragging && r.is-dir && !r.selected && State.ptr-x >= self.absolute-position.x && State.ptr-x <= self.absolute-position.x + self.width && State.ptr-y >= self.absolute-position.y && State.ptr-y <= self.absolute-position.y + self.height;
+    changed hot => {
+        if self.hot {
+            State.drop-target = r.path;
+            State.drop-pane = root.pane;
+        } else if State.drop-target == r.path {
+            State.drop-target = "";
+        }
+    }
+    height: Theme.row-h;
+
+    if r.header: Rectangle {
+        TouchArea { clicked => { Backend.header-select(root.pane, root.index, false); } }
+        HorizontalLayout {
+            padding-left: 12px;
+            spacing: 8px;
+            Text { text: r.label; color: Theme.accent; font-size: Theme.fs * Theme.list-scale; font-weight: 600; vertical-alignment: center; }
+            Text { text: "(" + r.count + ")"; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; }
+        }
+    }
+
+    if !r.header: Rectangle {
+        Rectangle {
+                border-radius: 4px;
+                background: root.hot ? Theme.accent.with-alpha(0.3) : r.selected ? Theme.select-bg : (ta.has-hover ? Theme.hover : transparent);
+                opacity: r.cut ? 0.5 : (r.hidden ? 0.6 : 1.0);
+                if r.selected: Rectangle { x: 0; y: (parent.height - self.height) / 2; width: 3px; height: 16px; border-radius: 1.5px; background: Theme.accent; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    if State.show-checks: Rectangle {
+                        width: 18px;
+                        Check { checked: r.selected; width: 18px; y: (parent.height - self.height) / 2; }
+                    }
+                    Rectangle {
+                        width: 24px;
+                        FileGlyph { r: root.r; s: 22px * Theme.list-scale; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 80px;
+                        if !r.renaming: HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: r.name; color: Theme.on-surface; font-size: Theme.fs * Theme.list-scale; vertical-alignment: center; overflow: elide; }
+                            TagDots { tags: r.tags; y: (parent.height - self.height) / 2; }
+                        }
+                        if r.renaming: RenameBox { height: parent.height - 6px; y: 3px; name: r.name; is-dir: r.is-dir; pane: root.pane; path: r.path; }
+                    }
+                    if State.col-modified: Text { width: State.col-modified-w; text: r.modified; color: Theme.on-variant; font-size: Theme.fs * Theme.list-scale; vertical-alignment: center; overflow: elide; }
+                    if State.col-created: Text { width: State.col-created-w; text: r.created; color: Theme.on-variant; font-size: Theme.fs * Theme.list-scale; vertical-alignment: center; overflow: elide; }
+                    if State.col-type: Text { width: State.col-type-w; text: r.kind; color: Theme.on-variant; font-size: Theme.fs * Theme.list-scale; vertical-alignment: center; overflow: elide; }
+                    if State.col-size: Text { width: State.col-size-w; text: r.size; color: Theme.on-variant; font-size: Theme.fs * Theme.list-scale; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
+                }
+                ta := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && State.dragging {
+                            Backend.drag-end(root.pane, r.path, e.modifiers.control);
+                            State.dragging = false;
+                        }
+                        if e.kind == PointerEventKind.down {
+                            if e.button == PointerEventButton.left {
+                                Backend.row-click(root.pane, root.index, e.modifiers.control, e.modifiers.shift);
+                                State.focus-tick += 1;
+                            } else if e.button == PointerEventButton.right {
+                                Backend.row-context(root.pane, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            } else if e.button == PointerEventButton.back {
+                                Backend.mouse-nav(false);
+                            } else if e.button == PointerEventButton.forward {
+                                Backend.mouse-nav(true);
+                            }
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            if !State.dragging && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
+                                State.dragging = true;
+                                State.drag-label = r.name;
+                            }
+                            State.ptr-x = self.absolute-position.x + self.mouse-x;
+                            State.ptr-y = self.absolute-position.y + self.mouse-y;
+                        }
+                    }
+                    double-clicked => { Backend.row-open(root.pane, root.index); }
+                }
+            }
+    }
+}
+
+// ---------------------------------------------------------------- icon grid
+export component GridCell inherits Rectangle {
+    in property <FileRow> r;
+    in property <int> pane;
+    in property <int> index;
+    in property <string> view: "grid";
+    property <bool> hot: State.dragging && r.is-dir && !r.selected && State.ptr-x >= self.absolute-position.x && State.ptr-x <= self.absolute-position.x + self.width && State.ptr-y >= self.absolute-position.y && State.ptr-y <= self.absolute-position.y + self.height;
+    changed hot => {
+        if self.hot {
+            State.drop-target = r.path;
+            State.drop-pane = root.pane;
+        } else if State.drop-target == r.path {
+            State.drop-target = "";
+        }
+    }
+    width: Cell.w(view);
+    height: Cell.h(view);
+    Rectangle {
+        Rectangle {
+                border-radius: 6px;
+                background: root.hot ? Theme.accent.with-alpha(0.3) : r.selected ? Theme.select-bg : (ta.has-hover ? Theme.hover : transparent);
+                opacity: r.cut ? 0.5 : (r.hidden ? 0.6 : 1.0);
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    Rectangle {
+                        height: Cell.icon(root.view);
+                        FileGlyph { r: root.r; s: Cell.icon(root.view); x: (parent.width - self.width) / 2; }
+                        TagDots { tags: r.tags; x: parent.width - self.width - 8px; y: parent.height - self.height; }
+                    }
+                    if !r.renaming: Text {
+                        text: r.name;
+                        color: Theme.on-surface;
+                        font-size: Theme.fs-small * Theme.list-scale;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        vertical-alignment: top;
+                    }
+                    if r.renaming: RenameBox { height: 26px; name: r.name; is-dir: r.is-dir; pane: root.pane; path: r.path; centered: true; }
+                }
+                ta := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && State.dragging {
+                            Backend.drag-end(root.pane, r.path, e.modifiers.control);
+                            State.dragging = false;
+                        }
+                        if e.kind == PointerEventKind.down {
+                            if e.button == PointerEventButton.left {
+                                Backend.row-click(root.pane, root.index, e.modifiers.control, e.modifiers.shift);
+                                State.focus-tick += 1;
+                            } else if e.button == PointerEventButton.right {
+                                Backend.row-context(root.pane, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            } else if e.button == PointerEventButton.back {
+                                Backend.mouse-nav(false);
+                            } else if e.button == PointerEventButton.forward {
+                                Backend.mouse-nav(true);
+                            }
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            if !State.dragging && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
+                                State.dragging = true;
+                                State.drag-label = r.name;
+                            }
+                            State.ptr-x = self.absolute-position.x + self.mouse-x;
+                            State.ptr-y = self.absolute-position.y + self.mouse-y;
+                        }
+                    }
+                    double-clicked => { Backend.row-open(root.pane, root.index); }
+                }
+            }
+    }
+}
+
+export component GridRowView inherits Rectangle {
+    in property <GridRow> g;
+    in property <int> pane;
+    in property <int> row-index;
+    in property <string> view: "grid";
+    height: g.header ? 36px : Cell.h(view);
+    if g.header: Text {
+        x: 12px;
+        text: g.label + "  (" + g.count + ")";
+        color: Theme.accent;
+        font-size: Theme.fs * Theme.list-scale;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    if !g.header: HorizontalLayout {
+        alignment: start;
+        padding-left: 6px;
+        for c[i] in g.cells: GridCell { r: c; pane: root.pane; index: root.row-index * 256 + i; view: root.view; }
+    }
+}

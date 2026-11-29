@@ -1,0 +1,493 @@
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconButton, FButton, Switch, Check, Seg, Field, Chip, Bar, Divider, Dropdown, Stepper, Modal, SettingRow, SectionTitle, Hint } from "widgets.slint";
+import { NamedValue } from "types.slint";
+import { State } from "state.slint";
+import { Backend, Tr } from "backend.slint";
+import { FolderGlyph } from "fileviews.slint";
+
+// ------------------------------------------------------------ confirm / prompt
+export component ConfirmDialog inherits Modal {
+    title: State.dlg-title;
+    icon: State.dlg-icon;
+    w: 460px;
+    closable: false;
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 14px;
+        if State.dlg-msg != "": Text { text: State.dlg-msg; color: Theme.on-surface; font-size: Theme.fs; wrap: word-wrap; }
+        if State.dlg-prompt: Field {
+            text: State.dlg-value;
+            placeholder: State.dlg-label;
+            init => { self.focus-input(); self.select-all(); }
+            edited(t) => { State.dlg-value = t; }
+            accepted(t) => { Backend.dialog-result("ok", t); }
+            escaped => { Backend.dialog-result("cancel", ""); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            for b in State.dlg-buttons: FButton { label: b.label; icon: b.icon; tone: b.tone; clicked => { Backend.dialog-result(b.id, State.dlg-value); } }
+        }
+    }
+}
+
+// ------------------------------------------------------------ properties
+export component PropsDialog inherits Modal {
+    title: State.props-title;
+    icon: State.props-icon;
+    w: 480px;
+    closed => { Backend.close-modal(); }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 8px;
+        if State.props-drive: Bar { value: State.props-used; warn: State.props-used > 0.9; }
+        for r in State.props-rows: HorizontalLayout {
+            spacing: 12px;
+            Text { text: r.label; width: 120px; color: Theme.on-variant; font-size: Theme.fs; wrap: word-wrap; vertical-alignment: top; }
+            Text { text: r.value; color: Theme.on-surface; font-size: Theme.fs; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: top; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-top: 8px;
+            FButton { label: Tr.t("common.close"); tone: "primary"; clicked => { Backend.close-modal(); } }
+        }
+    }
+}
+
+// ------------------------------------------------------------ batch rename
+export component RenameDialog inherits Modal {
+    title: Tr.t("rename.title");
+    icon: "pencil";
+    w: 640px;
+    h: 560px;
+    closed => { Backend.close-modal(); }
+    property <string> mode: "pattern";
+    property <string> pattern: "{name} {n}";
+    property <string> find;
+    property <string> repl;
+    property <bool> match-case: false;
+    property <string> case-mode: "keep";
+    property <bool> use-regex: false;
+    property <string> start: "1";
+    property <string> step: "1";
+    property <string> pad: "1";
+    function refresh() {
+        Backend.rename-preview(mode, pattern, find, repl, match-case, case-mode, use-regex, start, step, pad);
+    }
+    init => { refresh(); }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Seg {
+            options: [{ id: "pattern", label: Tr.t("rename.modePattern") }, { id: "replace", label: Tr.t("rename.modeReplace") }];
+            value: root.mode;
+            picked(v) => { root.mode = v; root.refresh(); }
+        }
+        if root.mode == "pattern": VerticalLayout {
+            spacing: 8px;
+            Field { text: root.pattern; placeholder: Tr.t("rename.pattern"); edited(t) => { root.pattern = t; root.refresh(); } }
+            Hint { text: Tr.t("rename.tokens"); }
+            HorizontalLayout {
+                spacing: 8px;
+                Field { text: root.start; placeholder: Tr.t("rename.start"); edited(t) => { root.start = t; root.refresh(); } }
+                Field { text: root.step; placeholder: Tr.t("rename.step"); edited(t) => { root.step = t; root.refresh(); } }
+                Field { text: root.pad; placeholder: Tr.t("rename.pad"); edited(t) => { root.pad = t; root.refresh(); } }
+            }
+        }
+        if root.mode == "replace": VerticalLayout {
+            spacing: 8px;
+            Field { text: root.find; placeholder: Tr.t("rename.find"); edited(t) => { root.find = t; root.refresh(); } }
+            Field { text: root.repl; placeholder: Tr.t("rename.replaceWith"); edited(t) => { root.repl = t; root.refresh(); } }
+            HorizontalLayout {
+                spacing: 16px;
+                Check { label: Tr.t("rename.matchCase"); checked: root.match-case; toggled(c) => { root.match-case = c; root.refresh(); } }
+                Check { label: Tr.t("search.regex"); checked: root.use-regex; toggled(c) => { root.use-regex = c; root.refresh(); } }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: Tr.t("rename.case"); color: Theme.on-variant; vertical-alignment: center; font-size: Theme.fs; }
+            Seg {
+                options: [{ id: "keep", label: Tr.t("rename.caseKeep") }, { id: "lower", label: "abc" }, { id: "upper", label: "ABC" }, { id: "title", label: "Abc" }];
+                value: root.case-mode;
+                picked(v) => { root.case-mode = v; root.refresh(); }
+            }
+        }
+        Text { text: Tr.t("rename.preview") + " (" + State.rn-count + ")"; color: Theme.on-surface; font-weight: 600; font-size: Theme.fs; }
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface-low;
+            border-radius: Theme.r-ctl;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            ListView {
+                for r in State.rn-preview: Rectangle {
+                    height: 28px;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        Text { text: r.from; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        Icon { name: "arrow-right"; size: 12px; tint: Theme.on-variant; y: (parent.height - self.height) / 2; }
+                        Text { text: r.to; color: r.bad ? Theme.error : Theme.on-surface; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            if State.rn-problems > 0: Text { text: Tr.t("rename.problems") + ": " + State.rn-problems; color: Theme.error; vertical-alignment: center; font-size: Theme.fs-small; }
+            FButton { label: Tr.t("common.cancel"); icon: "x"; tone: "text"; clicked => { Backend.close-modal(); } }
+            FButton {
+                label: Tr.t("rename.start");
+                icon: "check";
+                tone: "primary";
+                enabled: State.rn-problems == 0 && State.rn-count > 0;
+                clicked => { Backend.rename-apply(root.mode, root.pattern, root.find, root.repl, root.match-case, root.case-mode, root.use-regex, root.start, root.step, root.pad); }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ advanced search
+export component SearchDialog inherits Modal {
+    title: Tr.t("search.advanced");
+    icon: "search";
+    w: 640px;
+    h: 560px;
+    closed => { Backend.close-modal(); }
+    property <string> q;
+    property <bool> regex: false;
+    property <string> kind: "all";
+    property <string> min-s;
+    property <string> min-u: "MB";
+    property <string> max-s;
+    property <string> max-u: "MB";
+    property <string> after;
+    property <string> before;
+    property <[NamedValue]> units: [{ id: "KB", label: "KB" }, { id: "MB", label: "MB" }, { id: "GB", label: "GB" }];
+    ScrollView {
+        VerticalLayout {
+            padding: 16px;
+            padding-top: 4px;
+            spacing: 10px;
+            Text { text: State.search-scope; color: Theme.on-variant; font-size: Theme.fs-small; overflow: elide; }
+            Field { text: root.q; icon: "search"; placeholder: Tr.t("search.namePh"); edited(t) => { root.q = t; } accepted(t) => { root.q = t; Backend.search-run(root.q, root.regex, root.kind, root.min-s, root.min-u, root.max-s, root.max-u, root.after, root.before); } }
+            Check { label: Tr.t("search.regex"); checked: root.regex; toggled(c) => { root.regex = c; } }
+            Text { text: Tr.t("search.kind"); color: Theme.on-surface; font-weight: 600; font-size: Theme.fs; }
+            Seg {
+                options: [{ id: "all", label: Tr.t("filter.all") }, { id: "docs", label: Tr.t("filter.docs") }, { id: "images", label: Tr.t("filter.images") }, { id: "video", label: Tr.t("filter.video") }, { id: "audio", label: Tr.t("filter.audio") }, { id: "archives", label: Tr.t("filter.archives") }, { id: "code", label: Tr.t("filter.code") }];
+                value: root.kind;
+                picked(v) => { root.kind = v; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Field { text: root.min-s; placeholder: Tr.t("search.minSize"); edited(t) => { root.min-s = t; } }
+                Dropdown { options: root.units; value: root.min-u; min-width: 80px; picked(v) => { root.min-u = v; } }
+                Field { text: root.max-s; placeholder: Tr.t("search.maxSize"); edited(t) => { root.max-s = t; } }
+                Dropdown { options: root.units; value: root.max-u; min-width: 80px; picked(v) => { root.max-u = v; } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Field { text: root.after; placeholder: Tr.t("search.after") + " (yyyy-mm-dd)"; edited(t) => { root.after = t; } }
+                Field { text: root.before; placeholder: Tr.t("search.before") + " (yyyy-mm-dd)"; edited(t) => { root.before = t; } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                FButton { label: Tr.t("common.save"); icon: "star"; tone: "tonal"; clicked => { Backend.search-save(root.q, root.q, root.regex, root.kind, root.min-s + "|" + root.min-u, root.max-s + "|" + root.max-u, root.after, root.before, "", ""); } }
+                FButton { label: Tr.t("search.run"); icon: "search"; tone: "primary"; clicked => { Backend.search-run(root.q, root.regex, root.kind, root.min-s, root.min-u, root.max-s, root.max-u, root.after, root.before); } }
+            }
+            if State.saved-searches.length > 0: Text { text: Tr.t("search.saveTitle"); color: Theme.on-surface; font-weight: 600; font-size: Theme.fs; }
+            for s[i] in State.saved-searches: Rectangle {
+                height: 36px;
+                border-radius: 4px;
+                background: sa.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    spacing: 8px;
+                    Icon { name: "star"; size: 14px; tint: #FFB900; y: (parent.height - self.height) / 2; }
+                    Text { text: s.name; color: Theme.on-surface; vertical-alignment: center; font-size: Theme.fs; horizontal-stretch: 1; overflow: elide; }
+                    Text { text: s.summary; color: Theme.on-variant; vertical-alignment: center; font-size: Theme.fs-small; overflow: elide; }
+                    IconButton { icon: "x"; size: 28px; y: 4px; clicked => { Backend.search-delete-saved(i); } }
+                }
+                sa := TouchArea { width: parent.width - 40px; clicked => { Backend.search-use-saved(i); } }
+            }
+            if State.search-history.length > 0: HorizontalLayout {
+                Text { text: Tr.t("search.recent"); color: Theme.on-surface; font-weight: 600; font-size: Theme.fs; horizontal-stretch: 1; }
+                FButton { label: Tr.t("search.clearHistory"); tone: "text"; clicked => { Backend.search-clear-history(); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for h in State.search-history: Chip { label: h; icon: "clock"; clicked => { root.q = h; Backend.search-run(h, root.regex, root.kind, root.min-s, root.min-u, root.max-s, root.max-u, root.after, root.before); } }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ command palette (Ctrl+K)
+export component PaletteDialog inherits Rectangle {
+    background: Theme.scrim;
+    property <int> sel: 0;
+    TouchArea { clicked => { Backend.close-modal(); } }
+    Rectangle {
+        width: min(620px, root.width - 32px);
+        height: min(460px, root.height - 60px);
+        x: (root.width - self.width) / 2;
+        y: 60px;
+        background: Theme.surface-high;
+        border-radius: Theme.r-surf;
+        border-width: 1px;
+        border-color: Theme.outline-variant;
+        clip: true;
+        TouchArea { }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Field {
+                icon: "command";
+                placeholder: Tr.t("palette.placeholder");
+                init => { self.focus-input(); Backend.palette-query(""); }
+                edited(t) => { root.sel = 0; Backend.palette-query(t); }
+                accepted(t) => { if State.palette-items.length > 0 { Backend.palette-run(State.palette-items[root.sel].id); } }
+                escaped => { Backend.close-modal(); }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                ListView {
+                    for it[i] in State.palette-items: Rectangle {
+                        height: 40px;
+                        border-radius: 4px;
+                        background: i == root.sel ? Theme.select-bg : (pa.has-hover ? Theme.hover : transparent);
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            Icon { name: it.icon; size: 18px; y: (parent.height - self.height) / 2; }
+                            Text { text: it.label; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            Text { text: it.sub; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; }
+                        }
+                        pa := TouchArea { clicked => { Backend.palette-run(it.id); } }
+                    }
+                }
+                if State.palette-items.length == 0: Text { text: Tr.t("palette.none"); color: Theme.on-variant; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        FocusScope {
+            width: 0px;
+            height: 0px;
+            key-pressed(e) => {
+                if e.text == Key.DownArrow { root.sel = min(root.sel + 1, State.palette-items.length - 1); return accept; }
+                if e.text == Key.UpArrow { root.sel = max(root.sel - 1, 0); return accept; }
+                reject
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ quick look
+export component Lightbox inherits Modal {
+    title: State.lb-title;
+    icon: "eye";
+    w: 1000px;
+    h: 700px;
+    closed => { Backend.close-modal(); }
+    property <float> zoom: 1.0;
+    property <length> px: 0px;
+    property <length> py: 0px;
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 0px;
+        spacing: 8px;
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.base;
+            border-radius: Theme.r-ctl;
+            clip: true;
+            if State.lb-kind == "image": Image {
+                source: State.lb-image;
+                width: parent.width * root.zoom;
+                height: parent.height * root.zoom;
+                x: (parent.width - self.width) / 2 + root.px;
+                y: (parent.height - self.height) / 2 + root.py;
+                image-fit: contain;
+            }
+            if State.lb-kind == "image": TouchArea {
+                scroll-event(e) => {
+                    root.zoom = clamp(root.zoom * (e.delta-y > 0 ? 1.1 : 0.9), 0.2, 12);
+                    accept
+                }
+                moved => { root.px += self.mouse-x - self.pressed-x; root.py += self.mouse-y - self.pressed-y; }
+                double-clicked => { root.zoom = 1.0; root.px = 0px; root.py = 0px; }
+            }
+            if State.lb-kind == "text": ScrollView {
+                Text { text: State.lb-text; color: Theme.on-surface; font-size: Theme.fs-small; wrap: word-wrap; width: parent.width - 24px; x: 12px; y: 8px; }
+            }
+            if State.lb-kind == "none": Text { text: Tr.t("preview.none"); color: Theme.on-variant; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            IconButton { icon: "chevron-left"; clicked => { Backend.lb-step(-1); } }
+            IconButton { icon: "chevron-right"; clicked => { Backend.lb-step(1); } }
+            Text { text: State.lb-pos + "   " + State.lb-info; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            if State.lb-kind == "image": IconButton { icon: "minus"; clicked => { root.zoom = max(0.2, root.zoom / 1.25); } }
+            if State.lb-kind == "image": IconButton { icon: "plus"; clicked => { root.zoom = min(12, root.zoom * 1.25); } }
+            if State.lb-kind == "image": IconButton { icon: "refresh"; clicked => { root.zoom = 1.0; root.px = 0px; root.py = 0px; } }
+            IconButton { icon: "folder-open"; clicked => { Backend.lb-reveal(); } }
+            FButton { label: Tr.t("cmd.open"); icon: "external"; tone: "primary"; clicked => { Backend.lb-open(); } }
+        }
+    }
+}
+
+// ------------------------------------------------------------ folder look
+export component StyleDialog inherits Modal {
+    title: Tr.t("cmd.customizeFolder") + " - " + State.fs-name;
+    icon: "palette";
+    w: 560px;
+    h: 520px;
+    closed => { Backend.close-modal(); }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 10px;
+        Rectangle {
+            height: 96px;
+            background: Theme.surface-low;
+            border-radius: Theme.r-surf;
+            FolderGlyph { s: 80px; c1: State.fs-c1-color; c2: State.fs-c2-color; glyph: State.fs-glyph; x: (parent.width - self.width) / 2; y: 8px; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Field { text: State.fs-c1; placeholder: "#FFE9A6"; edited(t) => { Backend.style-set("c1", t); } }
+            Field { text: State.fs-c2; placeholder: "#FFC83D"; edited(t) => { Backend.style-set("c2", t); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for p[i] in State.fs-presets: Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: p.hex;
+                TouchArea { mouse-cursor: pointer; clicked => { Backend.style-set("preset", "" + i); } }
+            }
+        }
+        Text { text: "Glyph"; color: Theme.on-surface; font-weight: 600; font-size: Theme.fs; }
+        ScrollView {
+            vertical-stretch: 1;
+            Rectangle {
+                height: ceil(State.fs-glyphs.length / 12) * 38px;
+                for g[i] in State.fs-glyphs: Rectangle {
+                    x: mod(i, 12) * 38px;
+                    y: floor(i / 12) * 38px;
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 4px;
+                    background: g.id == State.fs-glyph ? Theme.select-bg : (ga.has-hover ? Theme.hover : transparent);
+                    Icon { name: g.id; size: 18px; x: 8px; y: 8px; }
+                    ga := TouchArea { clicked => { Backend.style-set("glyph", g.id); } }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FButton { label: Tr.t("common.reset"); icon: "refresh"; tone: "text"; clicked => { Backend.style-reset(); } }
+            FButton { label: Tr.t("common.save"); icon: "check"; tone: "primary"; clicked => { Backend.style-apply(); } }
+        }
+    }
+}
+
+// ------------------------------------------------------------ duplicate finder
+export component DupesDialog inherits Modal {
+    title: Tr.t("cmd.dupes");
+    icon: "layers";
+    w: 760px;
+    h: 600px;
+    closed => { Backend.dupes-cancel(); Backend.close-modal(); }
+    property <string> min-kb: "1";
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Field { text: root.min-kb; placeholder: "KB"; width: 100px; edited(t) => { root.min-kb = t; } }
+            FButton { label: State.dup-busy ? Tr.t("common.cancel") : Tr.t("search.run"); icon: State.dup-busy ? "x" : "search"; tone: "primary"; clicked => { if State.dup-busy { Backend.dupes-cancel(); } else { Backend.dupes-scan(root.min-kb); } } }
+            Text { text: State.dup-status; color: Theme.on-variant; vertical-alignment: center; font-size: Theme.fs-small; overflow: elide; horizontal-stretch: 1; }
+            FButton { label: Tr.t("cmd.delete"); icon: "trash"; tone: "danger"; clicked => { Backend.dupes-delete(); } }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface-low;
+            border-radius: Theme.r-ctl;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            ListView {
+                for r[i] in State.dup-rows: Rectangle {
+                    height: 32px;
+                    background: r.header ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        if !r.header: Check { checked: r.checked; width: 18px; toggled(c) => { Backend.dupes-toggle(i); } }
+                        Text { text: r.text; color: r.header ? Theme.accent : Theme.on-surface; font-weight: r.header ? 600 : 400; font-size: Theme.fs-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        Text { text: r.sub; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; }
+                        if !r.header: IconButton { icon: "folder-open"; size: 26px; y: 3px; clicked => { Backend.dupes-reveal(i); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ disk usage map
+export component UsageDialog inherits Modal {
+    title: Tr.t("cmd.usage");
+    icon: "pie";
+    w: 760px;
+    h: 600px;
+    closed => { Backend.close-modal(); }
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 4px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            IconButton { icon: "arrow-up"; clicked => { Backend.usage-up(); } }
+            Text { text: State.usage-title; color: Theme.on-surface; vertical-alignment: center; font-size: Theme.fs; overflow: elide; horizontal-stretch: 1; }
+            Text { text: State.usage-busy ? "..." : State.usage-total; color: Theme.on-variant; vertical-alignment: center; font-size: Theme.fs; }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface-low;
+            border-radius: Theme.r-ctl;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            ListView {
+                for r in State.usage-rows: Rectangle {
+                    height: 44px;
+                    background: ua.has-hover ? Theme.hover : transparent;
+                    Rectangle { x: 0; width: parent.width * r.pct; height: parent.height; background: r.color.with-alpha(0.18); }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Icon { name: r.is-dir ? "folder" : "file"; size: 18px; y: (parent.height - self.height) / 2; }
+                        Text { text: r.name; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        Text { text: Math.round(r.pct * 100) + "%"; color: Theme.on-variant; font-size: Theme.fs-small; vertical-alignment: center; width: 44px; horizontal-alignment: right; }
+                        Text { text: r.size; color: Theme.on-surface; font-size: Theme.fs; vertical-alignment: center; width: 90px; horizontal-alignment: right; }
+                    }
+                    ua := TouchArea { double-clicked => { if r.is-dir { Backend.usage-open(r.path); } } }
+                }
+            }
+        }
+    }
+}
