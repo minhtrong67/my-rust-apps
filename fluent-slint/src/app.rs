@@ -29,7 +29,7 @@ pub struct Extra {
 }
 
 pub struct Ctx {
-    pub ui: Weak<AppWindow>,
+    pub win: AppWindow,
     pub st: Shared,
     pub rows: [Rc<LazyRows>; 2],
     pub grids: [Rc<LazyGrid>; 2],
@@ -37,16 +37,19 @@ pub struct Ctx {
 }
 
 thread_local! {
-    static CTX: RefCell<Option<Rc<Ctx>>> = const { RefCell::new(None) };
+    static CTX: std::cell::Cell<Option<&'static Ctx>> = const { std::cell::Cell::new(None) };
 }
-pub fn set_ctx(c: Rc<Ctx>) {
-    CTX.with(|x| *x.borrow_mut() = Some(c));
+/// The context lives as long as the process; leaking it gives every helper a `&'static` reference,
+/// so `ctx().st.borrow()` and `ui().global::<State>()` never hold a dropped temporary.
+pub fn set_ctx(c: Ctx) {
+    let leaked: &'static Ctx = Box::leak(Box::new(c));
+    CTX.with(|x| x.set(Some(leaked)));
 }
-pub fn ctx() -> Rc<Ctx> {
-    CTX.with(|c| c.borrow().as_ref().expect("context not initialised").clone())
+pub fn ctx() -> &'static Ctx {
+    CTX.with(|c| c.get().expect("context not initialised"))
 }
-pub fn ui() -> AppWindow {
-    ctx().ui.upgrade().expect("window gone")
+pub fn ui() -> &'static AppWindow {
+    &ctx().win
 }
 pub fn tr(k: &str) -> String {
     ctx().st.borrow().tr.t(k)
@@ -503,18 +506,22 @@ fn finish_nav(p: usize, path: String, token: u64, res: Result<Vec<fsops::Entry>,
         }
     };
     let sig = entries.iter().fold(7u64, |h, e| h.wrapping_mul(31).wrapping_add(e.size).wrapping_add(e.modified.unwrap_or(0) as u64).wrapping_add(e.name.len() as u64)) ^ entries.len() as u64;
+    let unchanged = {
+        let st = c.st.borrow();
+        let pane = &st.panes[p];
+        o.silent && pane.path.as_deref() == Some(path.as_str()) && o.select.is_empty() && pane.search.is_none() && !is_virtual(&path) && sig == pane.sig
+    };
+    if unchanged {
+        c.st.borrow_mut().panes[p].loading = false;
+        sync_pane(p);
+        return;
+    }
     let changed;
     {
         let mut guard = c.st.borrow_mut();
         let st = &mut *guard;
         let pane = &mut st.panes[p];
         changed = pane.path.as_deref() != Some(path.as_str());
-        if o.silent && !changed && o.select.is_empty() && pane.search.is_none() && !is_virtual(&path) && sig == pane.sig {
-            pane.loading = false;
-            drop(guard);
-            sync_pane(p);
-            return;
-        }
         if o.push && changed {
             if let Some(cur) = pane.path.clone() {
                 let i = pane.active;

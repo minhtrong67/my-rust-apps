@@ -2,11 +2,11 @@
 use crate::{app::*, dialogs, menus, AppWindow, Backend, State, Tr};
 use slint::{ComponentHandle, SharedString};
 
-pub fn wire(ui: &AppWindow) {
-    let b = ui.global::<Backend>();
+pub fn wire(window: &AppWindow) {
+    let b = window.global::<Backend>();
     let sh = |s: SharedString| s.to_string();
 
-    ui.global::<Tr>().on_lookup(|k| {
+    window.global::<Tr>().on_lookup(|k| {
         let c = ctx();
         let r = c.st.try_borrow().map(|s| s.tr.t(&k)).unwrap_or_else(|_| k.to_string());
         ss(r)

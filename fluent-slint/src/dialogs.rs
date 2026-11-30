@@ -283,7 +283,7 @@ pub fn random_name(pattern: &str, orig_stem: &str, n: usize) -> String {
     re.replace_all(pattern, |c: &regex::Captures| {
         if let Some(k) = c.get(1) {
             let len: usize = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(8);
-            let pick = |set: &str| -> String { (0..len).map(|_| set.chars().nth(rng.gen_range(0..set.len())).unwrap()).collect() };
+            let mut pick = |set: &str| -> String { (0..len).map(|_| set.chars().nth(rng.gen_range(0..set.len())).unwrap()).collect() };
             match k.as_str() {
                 "l" => pick("abcdefghijklmnopqrstuvwxyz"),
                 "u" => pick("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
@@ -1162,5 +1162,3 @@ pub fn tag_rename(id: &str, name: &str) {
     sync_chrome();
 }
 
-#[allow(dead_code)]
-fn _unused(_: SharedString, _: &dyn Fn() -> Backend) {}

@@ -212,7 +212,7 @@ fn main() {
         dark: true,
         panes: [Pane::new(), Pane::new()],
         active: 0,
-        places: fsops::places(),
+        places: fsops::places().into_iter().map(|(a, b)| (a.to_string(), b)).collect(),
         drives: fsops::drives(),
         clip: None,
         undo: vec![],
@@ -245,7 +245,7 @@ fn main() {
         dirty: false,
         details_token: 0,
     };
-    set_ctx(Rc::new(Ctx { ui: ui.as_weak(), st: state.clone(), rows, grids, extra: RefCell::new(extra) }));
+    set_ctx(Ctx { win: ui.clone_strong(), st: state.clone(), rows, grids, extra: RefCell::new(extra) });
 
     // thumbnail workers (2 threads, only raw pixel buffers cross threads)
     let q = thumbs::spawn_workers(2, Arc::new(|path, icon, buf| {

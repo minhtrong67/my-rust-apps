@@ -575,15 +575,23 @@ impl Model for LazyGrid {
         self.st.try_borrow().map(|s| s.panes[self.pane].grid.len()).unwrap_or(0)
     }
     fn row_data(&self, row: usize) -> Option<GridRow> {
-        let st = self.st.try_borrow().ok()?;
-        match st.panes[self.pane].grid.get(row)? {
-            GridDef::Header(g) => {
-                let gr = &st.panes[self.pane].groups[*g];
-                Some(GridRow { header: true, label: SharedString::from(gr.label.as_str()), count: gr.count as i32, cells: ModelRc::default() })
+        enum Def {
+            Header(String, usize),
+            Cells(usize, usize),
+        }
+        let def = {
+            let st = self.st.try_borrow().ok()?;
+            match st.panes[self.pane].grid.get(row)? {
+                GridDef::Header(g) => {
+                    let gr = &st.panes[self.pane].groups[*g];
+                    Def::Header(gr.label.clone(), gr.count)
+                }
+                GridDef::Cells { start, count } => Def::Cells(*start, *count),
             }
-            GridDef::Cells { start, count } => {
-                let (start, count) = (*start, *count);
-                drop(st);
+        };
+        match def {
+            Def::Header(label, count) => Some(GridRow { header: true, label: SharedString::from(label.as_str()), count: count as i32, cells: ModelRc::default() }),
+            Def::Cells(start, count) => {
                 let mut cache = self.cache.borrow_mut();
                 let cells = cache.entry(row).or_insert_with(|| Rc::new(Cells { st: self.st.clone(), pane: self.pane, start, count, notify: ModelNotify::default() })).clone();
                 Some(GridRow { header: false, label: SharedString::default(), count: 0, cells: ModelRc::from(cells) })
