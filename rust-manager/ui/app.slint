@@ -1,0 +1,617 @@
+import "fonts/Roboto-Regular.ttf";
+import "fonts/Roboto-Medium.ttf";
+import "fonts/Roboto-Bold.ttf";
+import { ListView, ScrollView, Palette } from "std-widgets.slint";
+
+export struct Row { id: string, c: [string], icon: image, has-icon: bool, letter: string, locked: bool, heat: [float] }
+export struct Stat { label: string, value: string, fill: float }
+// kind: 0 nút chọn, 1 bảng màu, 2 công tắc, 3 tiêu đề nhóm
+export struct Setting { title: string, options: [string], sel: int, kind: int, enabled: bool, key: int }
+
+export global L { in-out property <bool> vi: true; }
+
+export global Tip {
+    in-out property <string> text;
+    in-out property <length> cx;
+    in-out property <length> ay;
+    in-out property <length> ah;
+    in-out property <bool> want;
+    in-out property <bool> show;
+}
+
+export global T {
+    in-out property <int> mode;
+    in-out property <int> accent;
+    in-out property <float> fs: 1.0;
+    in-out property <bool> sys-font;
+    in-out property <bool> glass: true;
+    in-out property <bool> you;
+    in-out property <color> you-light: #6750a4;
+    in-out property <color> you-dark: #d0bcff;
+    out property <bool> dark: mode == 0 ? Palette.color-scheme != ColorScheme.light : mode == 2;
+    out property <color> surface: dark ? #141218 : #fef7ff;
+    out property <color> container: dark ? #211f26 : #f3edf7;
+    out property <color> high: dark ? #2f2c36 : #e8e2ee;
+    out property <color> on: dark ? #e6e0e9 : #1d1b20;
+    out property <color> dim: dark ? #cac4d0 : #49454f;
+    out property <[color]> light-set: [#6750a4, #4355b9, #0b57d0, #006783, #006a63, #386a20, #5a6400, #7a5900, #9c4221, #ba1a1a, #a8326b, #8e4585];
+    out property <[color]> dark-set: [#d0bcff, #bac3ff, #a8c7fa, #5dd5fc, #80d5cb, #9cd67d, #c1cd5b, #f4be48, #ffb59a, #ffb4ab, #ffb0cd, #ffabf3];
+    out property <color> primary: you ? (dark ? you-dark : you-light) : (dark ? dark-set[accent] : light-set[accent]);
+    out property <color> on-primary: dark ? #1d1b20 : #ffffff;
+    out property <color> tonal: primary.with-alpha(dark ? 0.32 : 0.2);
+    // Kính mờ kiểu Android 17: lớp bán trong suốt, viền sáng mảnh trên nền màu mềm
+    out property <color> card: glass ? container.with-alpha(dark ? 0.62 : 0.66) : container;
+    out property <color> btn: glass ? high.with-alpha(0.78) : high;
+    out property <color> edge: glass ? (dark ? #ffffff24 : #ffffffd0) : transparent;
+    out property <length> edge-w: glass ? 1px : 0px;
+}
+
+// Nút M3 Expressive: viên thuốc, bóp góc khi nhấn
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> filled;
+    callback clicked;
+    property <bool> hov: ta.has-hover;
+    height: 48px;
+    horizontal-stretch: 0;
+    border-radius: ta.pressed ? 12px : 24px;
+    background: filled ? T.primary : ta.has-hover ? T.tonal : T.btn;
+    animate border-radius { duration: 250ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+    animate background { duration: 150ms; }
+    changed hov => {
+        if (root.hov && root.tip != "") {
+            Tip.text = root.tip; Tip.cx = root.absolute-position.x + root.width / 2;
+            Tip.ay = root.absolute-position.y; Tip.ah = root.height; Tip.want = true;
+        } else { Tip.want = false; Tip.show = false; }
+    }
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        Text { text: root.text; color: root.filled ? T.on-primary : T.on; font-size: 14px * T.fs; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
+    }
+    ta := TouchArea { clicked => { Tip.want = false; Tip.show = false; root.clicked(); } }
+}
+
+component IconBtn inherits Rectangle {
+    in property <string> path;
+    in property <string> tip;
+    in property <bool> danger;
+    callback clicked;
+    property <bool> hov: ta.has-hover;
+    width: 46px;
+    height: 32px;
+    border-radius: 16px;
+    background: ta.has-hover ? (danger ? #d3302b : T.high) : transparent;
+    animate background { duration: 120ms; }
+    changed hov => {
+        if (root.hov) {
+            Tip.text = root.tip; Tip.cx = root.absolute-position.x + root.width / 2;
+            Tip.ay = root.absolute-position.y; Tip.ah = root.height; Tip.want = true;
+        } else { Tip.want = false; Tip.show = false; }
+    }
+    Path { width: 14px; height: 14px; viewbox-width: 24; viewbox-height: 24; commands: root.path; stroke: root.danger && ta.has-hover ? #ffffff : T.on; stroke-width: 2.4px; }
+    ta := TouchArea { clicked => { Tip.want = false; Tip.show = false; root.clicked(); } }
+}
+
+// FAB nhỏ: cuộn lên đầu
+component ScrollTop inherits Rectangle {
+    in property <bool> shown;
+    callback clicked;
+    property <bool> hov: ta.has-hover;
+    width: shown ? 52px : 40px;
+    height: self.width;
+    opacity: shown ? 1 : 0;
+    border-radius: ta.pressed ? 14px : 18px;
+    background: T.primary;
+    animate width, opacity { duration: 250ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+    animate border-radius { duration: 200ms; }
+    changed hov => {
+        if (root.hov && root.shown) {
+            Tip.text = L.vi ? "Lên đầu trang" : "Scroll to top"; Tip.cx = root.absolute-position.x + root.width / 2;
+            Tip.ay = root.absolute-position.y; Tip.ah = root.height; Tip.want = true;
+        } else { Tip.want = false; Tip.show = false; }
+    }
+    Path { width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24; commands: "M12 19V5M5 12l7-7 7 7"; stroke: T.on-primary; stroke-width: 2.6px; }
+    ta := TouchArea { enabled: root.shown; clicked => { Tip.want = false; Tip.show = false; root.clicked(); } }
+}
+
+// Công tắc M3
+component Switch inherits Rectangle {
+    in property <bool> checked;
+    callback toggled;
+    width: 56px;
+    height: 34px;
+    border-radius: 17px;
+    background: checked ? T.primary : T.high;
+    border-width: checked ? 0px : 2px;
+    border-color: T.dim;
+    animate background { duration: 200ms; }
+    Rectangle {
+        width: ta.pressed ? 28px : checked ? 24px : 16px;
+        height: self.width;
+        x: checked ? parent.width - self.width - 5px : 7px + (ta.pressed ? -4px : 0px);
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: checked ? T.on-primary : T.dim;
+        animate x, width, height { duration: 300ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+    }
+    ta := TouchArea { clicked => { root.toggled(); } }
+}
+
+component Nav inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> active;
+    callback clicked;
+    height: 62px;
+    Rectangle {
+        y: 4px;
+        width: root.active ? 64px : 48px;
+        x: (parent.width - self.width) / 2;
+        height: 36px;
+        border-radius: 18px;
+        background: root.active ? T.tonal : ta.has-hover ? T.btn : transparent;
+        animate width, x { duration: 350ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        animate background { duration: 150ms; }
+        Path { width: 20px; height: 20px; viewbox-width: 24; viewbox-height: 24; commands: root.icon; fill: root.active ? T.on : T.dim; fill-rule: evenodd; }
+    }
+    Text { y: 42px; width: parent.width; text: root.text; horizontal-alignment: center; font-size: 12px * T.fs; font-weight: root.active ? 700 : 500; color: root.active ? T.on : T.dim; overflow: elide; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Graph inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <[float]> data;
+    border-radius: 28px;
+    background: T.card;
+    border-width: T.edge-w;
+    border-color: T.edge;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 10px;
+        Text { text: root.title; color: T.dim; font-size: 14px * T.fs; font-weight: 600; overflow: elide; }
+        Text { text: root.value; color: T.on; font-size: 36px * T.fs; font-weight: 700; overflow: elide; }
+        area := Rectangle {
+            vertical-stretch: 1;
+            for v[i] in root.data : Rectangle {
+                x: i * area.width / 60;
+                width: area.width / 60 - 3px;
+                height: max(5px, area.height * v / 100);
+                y: area.height - self.height;
+                border-radius: self.width / 2;
+                background: T.primary;
+                animate height { duration: 700ms; easing: ease-in-out; }
+            }
+        }
+    }
+}
+
+component Edge inherits TouchArea {
+    in property <int> dir;
+    callback grab(int);
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.grab(root.dir); }
+    }
+}
+
+export component App inherits Window {
+    title: "Rust Manager";
+    icon: @image-url("logo.png");
+    no-frame: true;
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    min-width: 900px;
+    min-height: 600px;
+    background: T.surface;
+    default-font-family: T.sys-font ? "Segoe UI" : "Roboto";
+    always-on-top: on-top;
+
+    in property <int> page;
+    in property <[string]> titles;
+    in property <[float]> weights;
+    in property <[float]> offsets;
+    in property <[Row]> rows;
+    in property <[string]> actions;
+    in property <[string]> summary;
+    in property <[string]> bar;
+    in property <string> bar-right;
+    in property <[Stat]> stats;
+    in property <[Setting]> prefs;
+    in property <string> selected;
+    in property <int> sort-col;
+    in property <bool> desc;
+    in property <int> tab;
+    in property <int> perf;
+    in property <bool> compact;
+    in property <bool> on-top;
+    in property <[float]> graph;
+    in property <string> headline;
+    in property <string> subline;
+    in property <string> dlg-title;
+    in property <string> dlg-text;
+    in property <string> dlg-ok;
+    in property <bool> dlg-input;
+    in property <string> toast;
+    in property <bool> toast-on;
+    in-out property <bool> win-max;
+    in-out property <string> dlg-value;
+    in-out property <string> query;
+
+    callback go(int);
+    callback search(string);
+    callback sort-by(int);
+    callback pick(string);
+    callback act(int);
+    callback choose(int, int);
+    callback tab-to(int);
+    callback perf-to(int);
+    callback dialog(bool, string);
+    callback minimize();
+    callback toggle-max();
+    callback close-app();
+    callback drag-window();
+    callback resize-window(int);
+
+    property <[string]> names: L.vi ? ["Tiến trình", "Hiệu năng", "Lịch sử", "Khởi động", "Người dùng", "Chi tiết", "Dịch vụ", "Cài đặt"]
+        : ["Processes", "Performance", "History", "Startup", "Users", "Details", "Services", "Settings"];
+    property <[string]> icons: [
+        "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
+        "M3 21V11h4v10zM10 21V3h4v18zM17 21v-7h4v7z",
+        "M12 2a10 10 0 1 0 0.1 0zM11 7h2v5l4 2-1 2-5-3z",
+        "M13 2L4 14h6l-1 8 9-12h-6z",
+        "M12 4a4 4 0 1 0 0.1 0zM4 20c0-4 4-6 8-6s8 2 8 6z",
+        "M3 5h18v2H3zM3 11h18v2H3zM3 17h18v2H3z",
+        "M12 2l9 5v10l-9 5-9-5V7zM12 9a3 3 0 1 0 0.1 0z",
+        "M3 6h10v2H3zM15 4h3v6h-3zM18 6h3v2h-3zM3 16h3v2H3zM8 14h3v6H8zM11 16h10v2H11z",
+    ];
+    // gợi ý ngắn cho các nút hành động
+    property <[string]> tips: L.vi
+        ? ["Kết thúc app đã chọn", "Hạ ưu tiên app đã chọn", "Chạy chương trình mới"]
+        : ["End the selected app", "Lower the selected app's priority", "Run a new program"];
+
+    Timer { interval: 500ms; running: Tip.want && !Tip.show; triggered => { Tip.show = true; } }
+
+    // Nền màu mềm phía sau lớp kính
+    if T.glass : Rectangle {
+        x: -200px; y: -240px; width: 780px; height: 780px;
+        background: @radial-gradient(circle, T.primary.with-alpha(T.dark ? 0.36 : 0.3) 0%, T.primary.with-alpha(0) 70%);
+    }
+    if T.glass : Rectangle {
+        x: root.width - 560px; y: root.height - 520px; width: 800px; height: 800px;
+        background: @radial-gradient(circle, T.dim.with-alpha(T.dark ? 0.2 : 0.16) 0%, T.dim.with-alpha(0) 70%);
+    }
+
+    VerticalLayout {
+        // Thanh tiêu đề tích hợp
+        Rectangle {
+            height: 44px;
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.drag-window(); }
+                }
+                double-clicked => { root.toggle-max(); }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 6px;
+                spacing: 10px;
+                Image { source: @image-url("logo.png"); width: 22px; image-fit: contain; }
+                Text { text: "Rust Manager"; color: T.on; font-size: 13px * T.fs; font-weight: 600; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle { width: 46px; IconBtn { path: "M5 12h14"; tip: L.vi ? "Thu nhỏ" : "Minimize"; clicked => { root.minimize(); } } }
+                Rectangle { width: 46px; IconBtn {
+                    path: root.win-max ? "M8 5h11v11M5 8h11v11H5z" : "M5 5h14v14H5z";
+                    tip: root.win-max ? (L.vi ? "Thu nhỏ cửa sổ" : "Restore") : (L.vi ? "Phóng to" : "Maximize");
+                    clicked => { root.toggle-max(); }
+                } }
+                Rectangle { width: 46px; IconBtn { path: "M6 6l12 12M18 6L6 18"; danger: true; tip: L.vi ? "Đóng" : "Close"; clicked => { root.close-app(); } } }
+            }
+        }
+
+        HorizontalLayout {
+            VerticalLayout {
+                width: 96px;
+                padding-top: 4px;
+                alignment: start;
+                spacing: 2px;
+                for n[i] in root.names : Nav {
+                    text: n;
+                    icon: root.icons[i];
+                    active: root.page == i;
+                    clicked => { root.go(i); }
+                }
+            }
+            VerticalLayout {
+                padding-right: 20px;
+                padding-bottom: 14px;
+                padding-left: 8px;
+                spacing: 14px;
+                Text { text: root.names[root.page]; color: T.on; font-size: 30px * T.fs; font-weight: 700; overflow: elide; }
+
+                if root.page == 1 : VerticalLayout {
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for n[i] in ["CPU", L.vi ? "Bộ nhớ" : "Memory", L.vi ? "Ổ đĩa" : "Disk", L.vi ? "Mạng" : "Network"] : Btn { text: n; filled: root.perf == i; clicked => { root.perf-to(i); } }
+                    }
+                    Graph { height: 250px; title: root.subline; value: root.headline; data: root.graph; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        sv := ScrollView {
+                            content-height: ceil(root.stats.length / 4) * 92px;
+                            grid := Rectangle {
+                                width: parent.visible-width;
+                                height: ceil(root.stats.length / 4) * 92px;
+                                for st[i] in root.stats : Rectangle {
+                                    x: mod(i, 4) * grid.width / 4;
+                                    y: floor(i / 4) * 92px;
+                                    width: grid.width / 4 - 10px;
+                                    height: 82px;
+                                    border-radius: 22px;
+                                    background: T.card;
+                                    border-width: T.edge-w;
+                                    border-color: T.edge;
+                                    Text { x: 16px; y: 12px; width: parent.width - 32px; text: st.label; color: T.dim; font-size: 12px * T.fs; overflow: elide; }
+                                    Text { x: 16px; y: 34px; width: parent.width - 32px; text: st.value; color: T.on; font-size: 17px * T.fs; font-weight: 700; overflow: elide; }
+                                    if st.fill >= 0 : Rectangle {
+                                        x: 16px; y: 66px; width: parent.width - 32px; height: 6px; border-radius: 3px; background: T.high;
+                                        Rectangle { x: 0; width: parent.width * clamp(st.fill, 0, 1); border-radius: 3px; background: T.primary; animate width { duration: 500ms; easing: ease-in-out; } }
+                                    }
+                                }
+                            }
+                        }
+                        ScrollTop { x: parent.width - self.width - 8px; y: parent.height - self.height - 8px; shown: sv.content-y < -120px; clicked => { sv.content-y = 0; } }
+                    }
+                }
+
+                if root.page == 7 : Rectangle {
+                    vertical-stretch: 1;
+                    ps := ScrollView {
+                        VerticalLayout {
+                            spacing: 10px;
+                            padding-right: 12px;
+                            alignment: start;
+                            for p[i] in root.prefs : Rectangle {
+                                height: p.kind == 3 ? 40px : 72px;
+                                border-radius: 24px;
+                                background: p.kind == 3 ? transparent : T.card;
+                                border-width: p.kind == 3 ? 0px : T.edge-w;
+                                border-color: T.edge;
+                                if p.kind == 3 : Text { x: 12px; y: 8px; text: p.title; color: T.primary; font-size: 13px * T.fs; font-weight: 700; }
+                                if p.kind != 3 : HorizontalLayout {
+                                    padding: 14px;
+                                    padding-left: 22px;
+                                    spacing: 8px;
+                                    Text { text: p.title; color: T.on; font-size: 15px * T.fs; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    if p.kind == 0 : HorizontalLayout {
+                                        spacing: 6px;
+                                        for o[j] in p.options : Btn { text: o; filled: p.sel == j; clicked => { root.choose(p.key, j); } }
+                                    }
+                                    if p.kind == 2 : Switch { checked: p.sel == 1; toggled => { root.choose(p.key, p.sel == 1 ? 0 : 1); } }
+                                    if p.kind == 1 : HorizontalLayout {
+                                        spacing: 8px;
+                                        opacity: p.enabled ? 1 : 0.35;
+                                        for c[j] in T.dark ? T.dark-set : T.light-set : Rectangle {
+                                            width: 34px; height: 34px;
+                                            border-radius: p.sel == j ? 11px : 17px;
+                                            background: c;
+                                            border-width: p.sel == j ? 3px : 0px;
+                                            border-color: T.on;
+                                            animate border-radius { duration: 300ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                                            TouchArea { enabled: p.enabled; clicked => { root.choose(p.key, j); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ScrollTop { x: parent.width - self.width - 24px; y: parent.height - self.height - 8px; shown: ps.content-y < -120px; clicked => { ps.content-y = 0; } }
+                }
+
+                if root.page != 1 && root.page != 7 : VerticalLayout {
+                    spacing: 12px;
+                    if root.summary.length > 0 : HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for t in root.summary : Rectangle {
+                            height: 30px;
+                            border-radius: 15px;
+                            background: T.card;
+                            border-width: T.edge-w;
+                            border-color: T.edge;
+                            HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: t; color: T.on; font-size: 12px * T.fs; font-weight: 500; vertical-alignment: center; } }
+                        }
+                    }
+                    if root.page == 0 : HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for n[i] in [L.vi ? "Ứng dụng" : "Apps", "Windows"] : Btn { text: n; filled: root.tab == i; clicked => { root.tab-to(i); } }
+                        if root.tab == 1 : HorizontalLayout {
+                            spacing: 8px;
+                            padding-left: 8px;
+                            Path { width: 16px; height: 16px; viewbox-width: 24; viewbox-height: 24; commands: "M12 1l10 4v7c0 6-4 9-10 11C6 21 2 18 2 12V5z"; fill: T.primary; }
+                            Text { text: L.vi ? "Chỉ xem, không thể tắt" : "View only"; color: T.primary; font-size: 13px * T.fs; font-weight: 500; vertical-alignment: center; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            height: 48px;
+                            horizontal-stretch: 1;
+                            border-radius: 24px;
+                            background: T.btn;
+                            if root.query == "" : Text { x: 20px; text: L.vi ? "Tìm kiếm…" : "Search…"; color: T.dim; font-size: 14px * T.fs; height: parent.height; vertical-alignment: center; }
+                            TextInput {
+                                x: 20px;
+                                width: parent.width - 40px;
+                                text <=> root.query;
+                                color: T.on;
+                                font-size: 14px * T.fs;
+                                single-line: true;
+                                vertical-alignment: center;
+                                edited => { root.search(self.text); }
+                            }
+                        }
+                        for a[i] in root.actions : Btn {
+                            text: a;
+                            tip: root.page == 0 && i < 3 ? root.tips[root.tab == 0 ? i : 2] : "";
+                            filled: i == 0 && root.selected != "";
+                            clicked => { root.act(i); }
+                        }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: 28px;
+                        background: T.card;
+                        border-width: T.edge-w;
+                        border-color: T.edge;
+                        VerticalLayout {
+                            padding: 8px;
+                            head := Rectangle {
+                                height: 40px;
+                                for t[i] in root.titles : Rectangle {
+                                    x: 16px + root.offsets[i] * (head.width - 32px);
+                                    width: root.weights[i] * (head.width - 32px) - 8px;
+                                    Text { x: i == 0 ? 36px : 0px; width: parent.width - self.x; height: parent.height; text: t + (root.sort-col == i ? (root.desc ? "  ▼" : "  ▲") : ""); color: T.dim; font-size: 12px * T.fs; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                    TouchArea { clicked => { root.sort-by(i); } }
+                                }
+                            }
+                            lv := ListView {
+                                for r in root.rows : Rectangle {
+                                    height: root.compact ? 36px : 44px;
+                                    border-radius: r.id == root.selected ? 22px : 12px;
+                                    background: r.id == root.selected ? T.tonal : row.has-hover ? T.btn : transparent;
+                                    animate border-radius { duration: 250ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                                    animate background { duration: 120ms; }
+                                    row := TouchArea { clicked => { root.pick(r.id); } }
+                                    for h[j] in r.heat : Rectangle {
+                                        x: 12px + root.offsets[j] * (parent.width - 32px);
+                                        width: root.weights[j] * (parent.width - 32px);
+                                        height: parent.height;
+                                        background: T.primary.with-alpha(h * 0.3);
+                                    }
+                                    for v[j] in r.c : Text {
+                                        x: 16px + root.offsets[j] * (parent.width - 32px) + (j == 0 ? 36px : 0px);
+                                        width: root.weights[j] * (parent.width - 32px) - (j == 0 ? 44px : 8px);
+                                        height: parent.height;
+                                        text: v;
+                                        color: T.on;
+                                        font-size: 13px * T.fs;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Rectangle {
+                                        x: 14px; y: (parent.height - self.height) / 2; width: 26px; height: 26px;
+                                        border-radius: 9px;
+                                        background: r.has-icon ? transparent : T.high;
+                                        if r.has-icon : Image { width: 22px; height: 22px; source: r.icon; }
+                                        if !r.has-icon : Text { text: r.letter; color: T.primary; font-size: 12px * T.fs; font-weight: 700; }
+                                    }
+                                    if r.locked : Rectangle {
+                                        x: 30px; y: parent.height / 2; width: 16px; height: 16px; border-radius: 8px; background: T.surface;
+                                        Path { width: 12px; height: 12px; viewbox-width: 24; viewbox-height: 24; commands: "M12 1l10 4v7c0 6-4 9-10 11C6 21 2 18 2 12V5z"; fill: T.primary; }
+                                    }
+                                }
+                            }
+                        }
+                        ScrollTop { x: parent.width - self.width - 20px; y: parent.height - self.height - 16px; shown: lv.content-y < -160px; clicked => { lv.content-y = 0; } }
+                    }
+                }
+
+                // Thanh trạng thái
+                Rectangle {
+                    height: 40px;
+                    border-radius: 20px;
+                    background: T.card;
+                    border-width: T.edge-w;
+                    border-color: T.edge;
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        spacing: 16px;
+                        Rectangle { width: 8px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: T.primary; } }
+                        for s in root.bar : Text { text: s; color: T.dim; font-size: 12px * T.fs; vertical-alignment: center; overflow: elide; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: root.bar-right; color: T.dim; font-size: 12px * T.fs; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+
+    // Toast (snackbar)
+    Rectangle {
+        width: min(480px, root.width - 48px);
+        height: 48px;
+        x: (root.width - self.width) / 2;
+        y: root.toast-on ? root.height - 116px : root.height - 96px;
+        opacity: root.toast-on ? 1 : 0;
+        animate y, opacity { duration: 250ms; easing: ease-out; }
+        border-radius: 16px;
+        background: T.on;
+        Text { x: 20px; width: parent.width - 40px; height: parent.height; text: root.toast; color: T.surface; font-size: 14px * T.fs; vertical-alignment: center; overflow: elide; }
+    }
+
+    // Hộp thoại
+    if root.dlg-title != "" : scrim := Rectangle {
+        property <bool> up: false;
+        background: up ? #000000a0 : #00000000;
+        animate background { duration: 200ms; }
+        init => { dk.running = true; }
+        dk := Timer { interval: 16ms; running: false; triggered => { dk.running = false; scrim.up = true; } }
+        TouchArea { }
+        Rectangle {
+            width: min(scrim.up ? 440px : 380px, root.width - 48px);
+            animate width { duration: 350ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+            opacity: scrim.up ? 1 : 0;
+            animate opacity { duration: 200ms; }
+            height: box.preferred-height;
+            border-radius: 32px;
+            background: T.dark ? #2b2930 : #ece6f0;
+            box := VerticalLayout {
+                padding: 28px;
+                spacing: 16px;
+                Text { text: root.dlg-title; color: T.on; font-size: 22px * T.fs; font-weight: 700; wrap: word-wrap; }
+                Text { text: root.dlg-text; color: T.dim; font-size: 14px * T.fs; wrap: word-wrap; }
+                if root.dlg-input : Rectangle {
+                    height: 48px;
+                    border-radius: 24px;
+                    background: T.high;
+                    TextInput { x: 20px; width: parent.width - 40px; text <=> root.dlg-value; color: T.on; font-size: 14px * T.fs; single-line: true; vertical-alignment: center; accepted => { root.dialog(true, root.dlg-value); root.dlg-value = ""; } }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Btn { text: root.dlg-ok == "" ? "OK" : L.vi ? "Huỷ" : "Cancel"; clicked => { root.dialog(false, root.dlg-value); root.dlg-value = ""; } }
+                    if root.dlg-ok != "" : Btn { text: root.dlg-ok; filled: true; clicked => { root.dialog(true, root.dlg-value); root.dlg-value = ""; } }
+                }
+            }
+        }
+    }
+
+    // Tooltip: ưu tiên phía dưới, tự lật lên và kẹp trong cửa sổ
+    if Tip.show : Rectangle {
+        width: min(tl.preferred-width + 24px, 300px);
+        height: 30px;
+        x: clamp(Tip.cx - self.width / 2, 8px, root.width - self.width - 8px);
+        y: Tip.ay + Tip.ah + 8px + self.height > root.height - 8px ? max(8px, Tip.ay - self.height - 8px) : Tip.ay + Tip.ah + 8px;
+        border-radius: 8px;
+        background: T.on;
+        tl := Text { x: 12px; width: parent.width - 24px; height: parent.height; text: Tip.text; color: T.surface; font-size: 12px * T.fs; vertical-alignment: center; overflow: elide; }
+    }
+
+    // Kéo giãn cửa sổ (không viền)
+    if !root.win-max : Rectangle {
+        Edge { dir: 0; x: 8px; y: 0; width: parent.width - 16px; height: 4px; mouse-cursor: MouseCursor.ns-resize; grab(d) => { root.resize-window(d); } }
+        Edge { dir: 1; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; mouse-cursor: MouseCursor.ns-resize; grab(d) => { root.resize-window(d); } }
+        Edge { dir: 2; x: 0; y: 8px; width: 4px; height: parent.height - 16px; mouse-cursor: MouseCursor.ew-resize; grab(d) => { root.resize-window(d); } }
+        Edge { dir: 3; x: parent.width - 4px; y: 8px; width: 4px; height: parent.height - 16px; mouse-cursor: MouseCursor.ew-resize; grab(d) => { root.resize-window(d); } }
+        Edge { dir: 4; x: 0; y: 0; width: 8px; height: 8px; mouse-cursor: MouseCursor.nwse-resize; grab(d) => { root.resize-window(d); } }
+        Edge { dir: 5; x: parent.width - 8px; y: 0; width: 8px; height: 8px; mouse-cursor: MouseCursor.nesw-resize; grab(d) => { root.resize-window(d); } }
+        Edge { dir: 6; x: 0; y: parent.height - 8px; width: 8px; height: 8px; mouse-cursor: MouseCursor.nesw-resize; grab(d) => { root.resize-window(d); } }
+        Edge { dir: 7; x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; mouse-cursor: MouseCursor.nwse-resize; grab(d) => { root.resize-window(d); } }
+    }
+}

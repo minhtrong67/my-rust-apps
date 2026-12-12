@@ -1,0 +1,383 @@
+import "fonts/Roboto-Regular.ttf";
+import "fonts/Roboto-Medium.ttf";
+import "fonts/Roboto-Bold.ttf";
+import { ListView, ScrollView, Palette } from "std-widgets.slint";
+
+export struct Row { id: string, c: [string], icon: image, has-icon: bool, letter: string, locked: bool }
+
+export struct Stat { label: string, value: string, fill: float }
+export struct Setting { title: string, options: [string], sel: int, kind: int, enabled: bool }
+export global L { in-out property <bool> vi: true; }
+
+export global T {
+    in-out property <int> mode;
+    in-out property <float> fs: 1.0;
+    in-out property <bool> sys-font;
+    in-out property <bool> you;
+    in-out property <color> you-light: #6750a4;
+    in-out property <color> you-dark: #d0bcff;
+    out property <bool> dark: mode == 0 ? Palette.color-scheme != ColorScheme.light : mode == 2;
+    in-out property <int> accent: 0;
+    out property <color> surface: dark ? #141218 : #fef7ff;
+    out property <color> container: dark ? #211f26 : #f3edf7;
+    out property <color> high: dark ? #2f2c36 : #e8e2ee;
+    out property <color> on: dark ? #e6e0e9 : #1d1b20;
+    out property <color> dim: dark ? #cac4d0 : #49454f;
+    out property <[color]> light-set: [#6750a4, #4355b9, #0b57d0, #006783, #006a63, #386a20, #5a6400, #7a5900, #9c4221, #ba1a1a, #a8326b, #8e4585];
+    out property <[color]> dark-set: [#d0bcff, #bac3ff, #a8c7fa, #5dd5fc, #80d5cb, #9cd67d, #c1cd5b, #f4be48, #ffb59a, #ffb4ab, #ffb0cd, #ffabf3];
+    out property <color> primary: you ? (dark ? you-dark : you-light) : (dark ? dark-set[accent] : light-set[accent]);
+    out property <color> on-primary: dark ? #1d1b20 : #ffffff;
+    out property <color> tonal: primary.with-alpha(dark ? 0.32 : 0.2);
+}
+
+// Nút M3 Expressive: viên thuốc, bóp góc khi nhấn
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> filled;
+    callback clicked;
+    height: 48px;
+    horizontal-stretch: 0;
+    border-radius: ta.pressed ? 12px : 24px;
+    background: filled ? T.primary : ta.has-hover ? T.tonal : T.high;
+    animate border-radius { duration: 250ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+    animate background { duration: 150ms; }
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        Text { text: root.text; color: root.filled ? T.on-primary : T.on; font-size: 14px * T.fs; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Công tắc M3
+component Switch inherits Rectangle {
+    in property <bool> checked;
+    callback toggled;
+    width: 56px;
+    height: 34px;
+    border-radius: 17px;
+    background: checked ? T.primary : T.high;
+    border-width: checked ? 0px : 2px;
+    border-color: T.dim;
+    animate background { duration: 200ms; }
+    Rectangle {
+        width: ta.pressed ? 28px : checked ? 24px : 16px;
+        height: self.width;
+        x: checked ? parent.width - self.width - 5px : 7px + (ta.pressed ? -4px : 0px);
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: checked ? T.on-primary : T.dim;
+        animate x, width, height { duration: 300ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+    }
+    ta := TouchArea { clicked => { root.toggled(); } }
+}
+
+component Nav inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> active;
+    callback clicked;
+    height: 62px;
+    Rectangle {
+        y: 4px;
+        width: root.active ? 64px : 48px;
+        x: (parent.width - self.width) / 2;
+        height: 36px;
+        border-radius: 18px;
+        background: root.active ? T.tonal : ta.has-hover ? T.high : transparent;
+        animate width, x { duration: 350ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        Path { width: 20px; height: 20px; viewbox-width: 24; viewbox-height: 24; commands: root.icon; fill: root.active ? T.on : T.dim; fill-rule: evenodd; }
+    }
+    Text { y: 42px; width: parent.width; text: root.text; horizontal-alignment: center; font-size: 12px * T.fs; font-weight: root.active ? 700 : 500; color: root.active ? T.on : T.dim; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Graph inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <[float]> data;
+    border-radius: 28px;
+    background: T.container;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        Text { text: root.title; color: T.dim; font-size: 14px * T.fs; font-weight: 600; }
+        Text { text: root.value; color: T.on; font-size: 40px * T.fs; font-weight: 800; }
+        area := Rectangle {
+            vertical-stretch: 1;
+            for v[i] in root.data : Rectangle {
+                x: i * area.width / 60;
+                width: area.width / 60 - 3px;
+                height: max(5px, area.height * v / 100);
+                y: area.height - self.height;
+                border-radius: self.width / 2;
+                background: T.primary;
+                animate height { duration: 700ms; easing: ease-in-out; }
+            }
+        }
+    }
+}
+
+export component App inherits Window {
+    title: "Rust Manager";
+    icon: @image-url("logo.png");
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    min-width: 900px;
+    min-height: 600px;
+    background: T.surface;
+    default-font-family: T.sys-font ? "Segoe UI" : "Roboto";
+    property <bool> settle: true;
+    changed page => { root.settle = false; kick.running = true; }
+    changed tab => { root.settle = false; kick.running = true; }
+    changed perf => { root.settle = false; kick.running = true; }
+    kick := Timer { interval: 24ms; running: false; triggered => { kick.running = false; root.settle = true; } }
+
+    in property <int> page;
+    in property <[string]> titles;
+    in property <[float]> weights;
+    in property <[float]> offsets;
+    in property <[Stat]> stats;
+    in property <[Setting]> prefs;
+    in property <int> tab;
+    in property <int> perf;
+    in property <bool> compact;
+    in property <bool> on-top;
+    callback tab-to(int);
+    callback perf-to(int);
+    callback choose(int, int);
+    always-on-top: on-top;
+    in property <string> dlg-title;
+    in property <string> dlg-text;
+    in property <string> dlg-ok;
+    callback dialog(bool);
+    in property <[Row]> rows;
+    in property <[string]> actions;
+    in property <string> selected;
+    in property <string> status;
+    in property <int> sort-col;
+    in property <bool> desc;
+    in property <[float]> graph;
+    in property <string> headline;
+    in property <string> subline;
+    in-out property <string> query;
+
+    callback go(int);
+    callback search(string);
+    callback sort-by(int);
+    callback pick(string);
+    callback act(int);
+
+    property <[string]> names: L.vi ? ["Tiến trình", "Hiệu năng", "Lịch sử", "Khởi động", "Người dùng", "Chi tiết", "Dịch vụ", "Cài đặt"]
+        : ["Processes", "Performance", "History", "Startup", "Users", "Details", "Services", "Settings"];
+    property <[string]> icons: [
+        "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
+        "M3 21V11h4v10zM10 21V3h4v18zM17 21v-7h4v7z",
+        "M12 2a10 10 0 1 0 0.1 0zM11 7h2v5l4 2-1 2-5-3z",
+        "M13 2L4 14h6l-1 8 9-12h-6z",
+        "M12 4a4 4 0 1 0 0.1 0zM4 20c0-4 4-6 8-6s8 2 8 6z",
+        "M3 5h18v2H3zM3 11h18v2H3zM3 17h18v2H3z",
+        "M12 2l9 5v10l-9 5-9-5V7zM12 9a3 3 0 1 0 0.1 0z",
+        "M3 6h10v2H3zM15 4h3v6h-3zM18 6h3v2h-3zM3 16h3v2H3zM8 14h3v6H8zM11 16h10v2H11z",
+    ];
+
+    HorizontalLayout {
+        VerticalLayout {
+            width: 96px;
+            padding-top: 12px;
+            alignment: start;
+            spacing: 2px;
+            Image { source: @image-url("logo.png"); height: 52px; image-fit: contain; }
+            for n[i] in root.names : Nav {
+                text: n;
+                icon: root.icons[i];
+                active: root.page == i;
+                clicked => { root.go(i); }
+            }
+        }
+        VerticalLayout {
+            padding: 20px;
+            padding-left: 8px;
+            spacing: 16px;
+            opacity: root.settle ? 1 : 0;
+            animate opacity { duration: root.settle ? 280ms : 0ms; easing: ease-out; }
+            Text { text: root.names[root.page]; color: T.on; font-size: 32px * T.fs; font-weight: 800; }
+
+            if root.page == 1 : VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for n[i] in ["CPU", L.vi ? "Bộ nhớ" : "Memory", L.vi ? "Ổ đĩa" : "Disk", L.vi ? "Mạng" : "Network"] : Btn { text: n; filled: root.perf == i; clicked => { root.perf-to(i); } }
+                }
+                Graph { height: 270px; title: root.subline; value: root.headline; data: root.graph; }
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-height: ceil(root.stats.length / 4) * 92px;
+                    grid := Rectangle {
+                        width: parent.visible-width;
+                        height: ceil(root.stats.length / 4) * 92px;
+                        for st[i] in root.stats : Rectangle {
+                            x: mod(i, 4) * grid.width / 4;
+                            y: floor(i / 4) * 92px;
+                            width: grid.width / 4 - 10px;
+                            height: 82px;
+                            border-radius: 22px;
+                            background: T.container;
+                            Text { x: 16px; y: 12px; width: parent.width - 32px; text: st.label; color: T.dim; font-size: 12px * T.fs; overflow: elide; }
+                            Text { x: 16px; y: 34px; width: parent.width - 32px; text: st.value; color: T.on; font-size: 17px * T.fs; font-weight: 800; overflow: elide; }
+                            if st.fill >= 0 : Rectangle {
+                                x: 16px; y: 66px; width: parent.width - 32px; height: 6px; border-radius: 3px; background: T.high;
+                                Rectangle { x: 0; width: parent.width * clamp(st.fill, 0, 1); border-radius: 3px; background: T.primary; }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.page == 7 : ScrollView {
+                VerticalLayout {
+                    spacing: 10px;
+                    padding-right: 12px;
+                    alignment: start;
+                    for p[i] in root.prefs : Rectangle {
+                        height: 76px;
+                        border-radius: 24px;
+                        background: T.container;
+                        HorizontalLayout {
+                            padding: 14px;
+                            padding-left: 22px;
+                            spacing: 6px;
+                            Text { text: p.title; color: T.on; font-size: 15px * T.fs; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                            if p.kind == 0 : HorizontalLayout {
+                                spacing: 6px;
+                                for o[j] in p.options : Btn { text: o; filled: p.sel == j; clicked => { root.choose(i, j); } }
+                            }
+                            if p.kind == 2 : Switch { checked: p.sel == 1; toggled => { root.choose(i, p.sel == 1 ? 0 : 1); } }
+                            if p.kind == 1 : HorizontalLayout {
+                                spacing: 8px;
+                                opacity: p.enabled ? 1 : 0.35;
+                                for c[j] in T.dark ? T.dark-set : T.light-set : Rectangle {
+                                    width: 36px; height: 36px;
+                                    border-radius: p.sel == j ? 12px : 18px;
+                                    background: c;
+                                    border-width: p.sel == j ? 3px : 0px;
+                                    border-color: T.on;
+                                    animate border-radius { duration: 300ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                                    TouchArea { enabled: p.enabled; clicked => { root.choose(i, j); } }
+                                }
+                            }
+                        }
+                    }
+                    Text { text: "Rust Manager 0.1.0 · Slint · gnort67"; color: T.dim; font-size: 12px * T.fs; }
+                }
+            }
+            if root.page != 1 && root.page != 7 : VerticalLayout {
+                spacing: 12px;
+                if root.page == 0 : HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for n[i] in [L.vi ? "Ứng dụng" : "Apps", "Windows"] : Btn { text: n; filled: root.tab == i; clicked => { root.tab-to(i); } }
+                }
+                if root.page == 0 && root.tab == 1 : Text { text: L.vi ? "🛡 Tiến trình của Windows: chỉ xem, không thể tắt." : "🛡 Windows processes are view-only."; color: T.primary; font-size: 13px * T.fs; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        height: 48px;
+                        horizontal-stretch: 1;
+                        border-radius: 24px;
+                        background: T.high;
+                        if root.query == "" : Text { x: 20px; text: L.vi ? "Tìm kiếm…" : "Search…"; color: T.dim; font-size: 14px * T.fs; height: parent.height; vertical-alignment: center; }
+                        TextInput {
+                            x: 20px;
+                            width: parent.width - 40px;
+                            text <=> root.query;
+                            color: T.on;
+                            font-size: 14px * T.fs;
+                            single-line: true;
+                            vertical-alignment: center;
+                            edited => { root.search(self.text); }
+                        }
+                    }
+                    for a[i] in root.actions : Btn { text: a; filled: i == 0 && root.selected != ""; clicked => { root.act(i); } }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 28px;
+                    background: T.container;
+                    VerticalLayout {
+                        padding: 8px;
+                        head := Rectangle {
+                            height: 40px;
+                            for t[i] in root.titles : Rectangle {
+                                x: 16px + root.offsets[i] * (head.width - 32px);
+                                width: root.weights[i] * (head.width - 32px) - 8px;
+                                Text { x: i == 0 ? 36px : 0px; width: parent.width - self.x; height: parent.height; text: t + (root.sort-col == i ? (root.desc ? "  ▼" : "  ▲") : ""); color: T.dim; font-size: 12px * T.fs; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                TouchArea { clicked => { root.sort-by(i); } }
+                            }
+                        }
+                        ListView {
+                            for r in root.rows : Rectangle {
+                                height: root.compact ? 36px : 44px;
+                                border-radius: r.id == root.selected ? 22px : 12px;
+                                background: r.id == root.selected ? T.tonal : row.has-hover ? T.high : transparent;
+                                animate border-radius { duration: 250ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                                row := TouchArea { clicked => { root.pick(r.id); } }
+                                for v[j] in r.c : Text {
+                                    x: 16px + root.offsets[j] * (parent.width - 32px) + (j == 0 ? 36px : 0px);
+                                    width: root.weights[j] * (parent.width - 32px) - (j == 0 ? 44px : 8px);
+                                    height: parent.height;
+                                    text: v;
+                                    color: T.on;
+                                    font-size: 13px * T.fs;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Rectangle {
+                                    x: 14px; y: (parent.height - self.height) / 2; width: 26px; height: 26px;
+                                    border-radius: 9px;
+                                    background: r.has-icon ? transparent : T.high;
+                                    if r.has-icon : Image { width: 22px; height: 22px; source: r.icon; }
+                                    if !r.has-icon : Text { text: r.letter; color: T.primary; font-size: 12px * T.fs; font-weight: 800; }
+                                }
+                                if r.locked : Rectangle {
+                                    x: 30px; y: parent.height / 2; width: 16px; height: 16px; border-radius: 8px; background: T.container;
+                                    Path { width: 12px; height: 12px; viewbox-width: 24; viewbox-height: 24; commands: "M12 1l10 4v7c0 6-4 9-10 11C6 21 2 18 2 12V5z"; fill: T.primary; }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text { text: root.status; color: T.dim; font-size: 12px * T.fs; }
+            }
+        }
+    }
+    if root.dlg-title != "" : scrim := Rectangle {
+        property <bool> up: false;
+        background: up ? #000000a0 : #00000000;
+        animate background { duration: 200ms; }
+        init => { dk.running = true; }
+        dk := Timer { interval: 16ms; running: false; triggered => { dk.running = false; scrim.up = true; } }
+        TouchArea { }
+        Rectangle {
+            width: scrim.up ? 440px : 380px;
+            animate width { duration: 350ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+            opacity: scrim.up ? 1 : 0;
+            animate opacity { duration: 200ms; }
+            height: box.preferred-height;
+            border-radius: 32px;
+            background: T.container;
+            box := VerticalLayout {
+                padding: 28px;
+                spacing: 16px;
+                Text { text: root.dlg-title; color: T.on; font-size: 24px * T.fs; font-weight: 800; wrap: word-wrap; }
+                Text { text: root.dlg-text; color: T.dim; font-size: 14px * T.fs; wrap: word-wrap; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Btn { text: root.dlg-ok == "" ? "OK" : L.vi ? "Huỷ" : "Cancel"; clicked => { root.dialog(false); } }
+                    if root.dlg-ok != "" : Btn { text: root.dlg-ok; filled: true; clicked => { root.dialog(true); } }
+                }
+            }
+        }
+    }
+}
