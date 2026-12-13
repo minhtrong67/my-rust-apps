@@ -78,6 +78,15 @@ cargo run --release
 cargo build --release
 ```
 
+### 📦 Installer
+
+```powershell
+winget install JRSoftware.InnoSetup
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
+```
+
+Output in `dist\`: `RustManager-Setup-0.1.0.exe` (installer) and `RustManager-portable.zip`.
+
 Inside a Cargo workspace, add `-p rust-manager` to either command. The executable is then in the workspace `target\release` folder.
 
 > Ending protected apps and starting or stopping services need **Administrator** rights.
@@ -111,9 +120,10 @@ Inside a Cargo workspace, add `-p rust-manager` to either command. The executabl
 
 ```text
 rust-manager/
-├── ui/            # app.slint, fonts, logo (svg, png, ico)
+├── ui/            # app.slint, fonts (Roboto, Apache 2.0), logo (svg, png, ico)
 ├── src/           # main, data, guard, icons, services, startup, system, winapi
 ├── assets/store/  # Microsoft Store tiles and listing icons
+├── installer/     # Inno Setup script and build script
 ├── screenshots/
 ├── build.rs       # Slint build and .exe icon, version info
 └── Cargo.toml
