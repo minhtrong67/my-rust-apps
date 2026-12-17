@@ -1,0 +1,246 @@
+import { LineEdit, Button, CheckBox, SpinBox, ComboBox, Palette, Switch } from "std-widgets.slint";
+
+export struct Item { name: string, path: string, tag: string }
+
+export global Theme {
+    in property <color> accent: #4f8cff;
+    in property <color> bg: #1f2228;
+    in property <color> fg: #f1f3f7;
+    in property <duration> anim: 120ms;
+    out property <color> dim: fg.with-alpha(0.6);
+}
+
+export component Launcher inherits Window {
+    title: "Lumin";
+    icon: @image-url("logo.png");
+    no-frame: true;
+    always-on-top: true;
+    in property <length> win-w: 680px;
+    in property <length> win-h: 460px;
+    width: win-w;
+    height: win-h;
+    background: Theme.bg;
+    default-font-family: "Segoe UI Variable";
+    in property <[Item]> items;
+    in property <string> status;
+    in property <string> hotkey: "Alt+Space";
+    in-out property <int> selected;
+    in-out property <string> query <=> input.text;
+    callback search(string);
+    callback launch(int, bool);
+    callback dismiss();
+    callback settings();
+    public function focus-input() { input.focus(); }
+
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape { root.dismiss(); return accept; }
+            if e.text == Key.DownArrow { root.selected = min(root.selected + 1, root.items.length - 1); list.reveal(); return accept; }
+            if e.text == Key.UpArrow { root.selected = max(root.selected - 1, 0); list.reveal(); return accept; }
+            if e.text == Key.Return { root.launch(root.selected, e.modifiers.control); return accept; }
+            reject
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                height: 68px;
+                padding-left: 22px;
+                padding-right: 22px;
+                spacing: 12px;
+                VerticalLayout { alignment: center; Image { source: @image-url("logo.png"); width: 30px; height: 30px; } }
+                input := TextInput {
+                    color: Theme.fg;
+                    font-size: 22px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    horizontal-stretch: 1;
+                    edited => { root.search(self.text); }
+                    if self.text == "": Text {
+                        x: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        text: "Tìm ứng dụng, tệp, cài đặt…";
+                        color: Theme.dim;
+                        font-size: 20px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle { height: 2px; background: Theme.accent; }
+            list := Flickable {
+                function reveal() {
+                    if root.selected * 52px + self.viewport-y < 0px { self.viewport-y = -root.selected * 52px; }
+                    if (root.selected + 1) * 52px + self.viewport-y > self.height { self.viewport-y = self.height - (root.selected + 1) * 52px; }
+                }
+                viewport-height: root.items.length * 52px;
+                if root.items.length == 0: VerticalLayout {
+                    width: list.width;
+                    height: list.height;
+                    alignment: center;
+                    spacing: 14px;
+                    for tip in [
+                        "Gõ để tìm ứng dụng và tệp",
+                        "> CMD     ps PowerShell     g Google     yt YouTube",
+                        "bm dấu trang     cb clipboard     ? tìm trong nội dung",
+                        "Mở/ẩn: " + root.hotkey,
+                    ]: Text { text: tip; color: Theme.dim; font-size: 13px; horizontal-alignment: center; }
+                }
+                for item[i] in root.items: Rectangle {
+                    y: i * 52px;
+                    x: 8px;
+                    width: list.width - 16px;
+                    height: 52px;
+                    border-radius: 8px;
+                    background: i == root.selected ? Theme.accent.with-alpha(0.2) : touch.has-hover ? Theme.fg.with-alpha(0.05) : transparent;
+                    animate background { duration: Theme.anim; }
+                    touch := TouchArea { clicked => { root.launch(i, false); } }
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 12px;
+                        Text { width: 44px; text: item.tag; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: item.name; color: Theme.fg; font-size: 14px; overflow: elide; }
+                            Text { text: item.path; color: Theme.dim; font-size: 11px; overflow: elide; }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 36px;
+                padding-left: 18px;
+                padding-right: 8px;
+                Text { text: root.status; color: Theme.dim; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                TouchArea {
+                    width: 80px;
+                    clicked => { root.settings(); }
+                    Text { text: "⚙ Cài đặt"; color: Theme.dim; font-size: 12px; }
+                }
+            }
+        }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    background: Palette.alternate-background;
+    border-radius: 8px;
+    min-height: 56px;
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.label; color: Palette.foreground; font-size: 14px; }
+            if root.hint != "": Text { text: root.hint; color: Palette.foreground.with-alpha(0.55); font-size: 11px; }
+        }
+        VerticalLayout { alignment: center; HorizontalLayout { @children } }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Lumin - Cài đặt";
+    icon: @image-url("logo.png");
+    preferred-width: 760px;
+    preferred-height: 540px;
+    background: Palette.background;
+    default-font-family: "Segoe UI Variable";
+    in-out property <string> roots;
+    in-out property <string> excludes;
+    in-out property <string> shortcuts;
+    in-out property <bool> autostart;
+    in-out property <bool> hidden-files;
+    in-out property <bool> sound;
+    in-out property <bool> clipboard;
+    in-out property <string> theme;
+    in-out property <string> accent;
+    in-out property <string> bg-hex;
+    in-out property <string> fg-hex;
+    in-out property <int> max-results;
+    in-out property <int> w;
+    in-out property <int> h;
+    in-out property <int> anim;
+    property <int> page: 0;
+    callback save();
+    HorizontalLayout {
+        Rectangle {
+            width: 180px;
+            background: Palette.alternate-background;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 4px;
+                alignment: start;
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 10px;
+                    Image { source: @image-url("logo.png"); width: 28px; height: 28px; }
+                    Text { text: "Lumin"; color: Palette.foreground; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                }
+                for name[i] in ["Chung", "Tìm kiếm", "Giao diện", "Phím tắt"]: Rectangle {
+                    height: 36px;
+                    border-radius: 6px;
+                    background: root.page == i ? Palette.foreground.with-alpha(0.1) : ta.has-hover ? Palette.foreground.with-alpha(0.05) : transparent;
+                    Rectangle { x: 0; width: 3px; height: 16px; border-radius: 2px; background: root.page == i ? Palette.accent-background : transparent; }
+                    Text { x: 14px; text: name; color: Palette.foreground; }
+                    ta := TouchArea { clicked => { root.page = i; } }
+                }
+            }
+        }
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            VerticalLayout {
+                vertical-stretch: 1;
+                alignment: start;
+                spacing: 6px;
+                if root.page == 0: Row { label: "Khởi động cùng Windows"; Switch { text: ""; checked <=> root.autostart; } }
+                if root.page == 0: Row { label: "Lịch sử clipboard"; hint: "Chỉ giữ trong RAM"; Switch { text: ""; checked <=> root.clipboard; } }
+                if root.page == 0: Row { label: "Âm thanh khi mở mục"; Switch { text: ""; checked <=> root.sound; } }
+                if root.page == 1: Row { label: "Thư mục quét"; hint: "Ngăn bằng ;"; LineEdit { width: 300px; text <=> root.roots; } }
+                if root.page == 1: Row { label: "Thư mục bỏ qua"; hint: "Tên thư mục, ngăn bằng ;"; LineEdit { width: 300px; text <=> root.excludes; } }
+                if root.page == 1: Row { label: "Lối tắt"; hint: "tên=đường dẫn hoặc URL; …"; LineEdit { width: 300px; text <=> root.shortcuts; } }
+                if root.page == 1: Row { label: "Số kết quả"; SpinBox { width: 140px; minimum: 5; maximum: 100; value <=> root.max-results; } }
+                if root.page == 1: Row { label: "Tìm tệp ẩn"; Switch { text: ""; checked <=> root.hidden-files; } }
+                if root.page == 2: Row { label: "Theme"; ComboBox { width: 180px; model: ["Tối", "Sáng", "Nord", "Dracula", "Tùy chỉnh"]; current-value <=> root.theme; } }
+                if root.page == 2: Row {
+                    label: "Màu nhấn";
+                    HorizontalLayout {
+                        spacing: 8px;
+                        for c in [{v: #4f8cff, s: "#4f8cff"}, {v: #8b5cf6, s: "#8b5cf6"}, {v: #10b981, s: "#10b981"}, {v: #f59e0b, s: "#f59e0b"}, {v: #ef4444, s: "#ef4444"}]: Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 12px;
+                            background: c.v;
+                            border-width: root.accent == c.s ? 3px : 0px;
+                            border-color: Palette.foreground;
+                            TouchArea { clicked => { root.accent = c.s; } }
+                        }
+                    }
+                }
+                if root.page == 2 && root.theme == "Tùy chỉnh": Row { label: "Màu nền, màu chữ"; LineEdit { width: 120px; text <=> root.bg-hex; } LineEdit { width: 120px; text <=> root.fg-hex; } }
+                if root.page == 2: Row { label: "Chiều rộng"; SpinBox { width: 140px; minimum: 500; maximum: 1400; value <=> root.w; } }
+                if root.page == 2: Row { label: "Chiều cao"; SpinBox { width: 140px; minimum: 300; maximum: 900; value <=> root.h; } }
+                if root.page == 2: Row { label: "Animation (ms)"; hint: "0 là tắt"; SpinBox { width: 140px; minimum: 0; maximum: 500; value <=> root.anim; } }
+                for k in [
+                    ["Alt+Space", "Mở hoặc ẩn"], ["↑ ↓, Enter", "Chọn và mở"], ["Ctrl+Enter", "Mở thư mục chứa"],
+                    ["> / ps", "Chạy CMD / PowerShell"], ["g / bing / yt", "Tìm trên web"], ["bm / cb / ?", "Dấu trang / clipboard / nội dung"],
+                ]: Rectangle {
+                    visible: root.page == 3;
+                    height: root.page == 3 ? 40px : 0px;
+                    clip: true;
+                    HorizontalLayout {
+                        Text { width: 160px; text: k[0]; color: Palette.foreground; font-weight: 700; vertical-alignment: center; }
+                        Text { text: k[1]; color: Palette.foreground; vertical-alignment: center; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                Button { text: "Lưu thay đổi"; primary: true; clicked => { root.save(); } }
+            }
+        }
+    }
+}
