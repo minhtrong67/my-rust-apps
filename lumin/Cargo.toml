@@ -15,6 +15,8 @@ dirs = "5"
 arboard = "3"
 single-instance = "0.3"
 
+windows-sys = { version = "0.59", features = ["Win32_UI_Shell","Win32_UI_Controls","Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi","Win32_Storage_FileSystem"] }
+
 [build-dependencies]
 winresource = "0.1"
 slint-build = "=1.13.1"

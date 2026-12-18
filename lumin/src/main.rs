@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod config;
+mod icons;
 mod index;
 mod mft;
 mod providers;
@@ -143,7 +144,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move |c: &Config| {
             let (u, s) = (u.unwrap(), s.unwrap());
             let (bg, fg) = match c.theme.as_str() {
-                "Sáng" => ("#f7f9fc", "#171a21"),
+                "Sáng" => ("#fafafa", "#18181b"),
+                "Zinc" => ("#18181b", "#fafafa"),
+                "Slate" => ("#0f172a", "#f1f5f9"),
+                "Mocha" => ("#1e1e2e", "#cdd6f4"),
                 "Nord" => ("#2e3440", "#eceff4"),
                 "Dracula" => ("#282a36", "#f8f8f2"),
                 "Tùy chỉnh" => (c.bg.as_str(), c.fg.as_str()),
@@ -154,6 +158,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             t.set_fg(color(fg));
             t.set_accent(color(&c.accent));
             t.set_anim(c.anim as i64);
+            t.set_font(c.font.as_str().into());
+            t.set_size(c.font_size as f32);
+            t.set_radius(c.radius as f32);
+            t.set_show_path(c.show_path);
             u.set_win_w(c.width as f32);
             u.set_win_h(c.height as f32);
             let t = s.global::<Theme>();
@@ -172,7 +180,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut found = Vec::new();
             let items: Vec<Item> = hits.into_iter().map(|h| {
                 found.push(h.act);
-                Item { name: h.name.into(), path: h.sub.into(), tag: h.tag.into() }
+                let icon = match found.last() { Some(Action::Open(p)) => icons::get(p), _ => None };
+                Item { name: h.name.into(), path: h.sub.into(), tag: h.tag.into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
             }).collect();
             *acts.borrow_mut() = found;
             armed.set(-1);
@@ -214,6 +223,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             s.set_w(c.width as i32);
             s.set_h(c.height as i32);
             s.set_anim(c.anim as i32);
+            s.set_font(c.font.into());
+            s.set_font_size(c.font_size as i32);
+            s.set_radius(c.radius as i32);
+            s.set_show_path(c.show_path);
+            s.set_hide_blur(c.hide_blur);
             s.set_sound(c.sound);
             s.set_clipboard(c.clipboard);
             s.set_accent(c.accent.into());
@@ -235,7 +249,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 roots: split(s.get_roots()), excludes: split(s.get_excludes()),
                 hidden: s.get_hidden_files(), theme: s.get_theme().into(), bg: s.get_bg_hex().into(), fg: s.get_fg_hex().into(),
                 shortcuts: s.get_shortcuts().into(), width: s.get_w() as u32, height: s.get_h() as u32,
-                anim: s.get_anim() as u32, sound: s.get_sound(), clipboard: s.get_clipboard(),
+                anim: s.get_anim() as u32,
+                font: s.get_font().into(), font_size: s.get_font_size() as u32, radius: s.get_radius() as u32,
+                show_path: s.get_show_path(), hide_blur: s.get_hide_blur(), sound: s.get_sound(), clipboard: s.get_clipboard(),
                 accent: s.get_accent().into(), max_results: s.get_max_results() as usize,
             };
             c.save();
@@ -294,7 +310,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Tự ẩn khi mất focus
     let focus = Timer::default();
-    let (weak, mut had) = (ui.as_weak(), false);
+    let (weak, mut had, cfg_blur) = (ui.as_weak(), false, cfg.clone());
     focus.start(TimerMode::Repeated, Duration::from_millis(200), move || {
         let Some(ui) = weak.upgrade() else { return };
         if !ui.window().is_visible() {
@@ -303,7 +319,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         let now = ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(false);
-        if had && !now { let _ = ui.hide(); trim_memory(); }
+        if had && !now && cfg_blur.read().unwrap().hide_blur { let _ = ui.hide(); trim_memory(); }
         had = now;
     });
 

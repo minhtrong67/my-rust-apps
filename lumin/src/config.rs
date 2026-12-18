@@ -16,6 +16,11 @@ pub struct Config {
     pub sound: bool,
     pub clipboard: bool,
     pub shortcuts: String,
+    pub font: String,
+    pub font_size: u32,
+    pub radius: u32,
+    pub show_path: bool,
+    pub hide_blur: bool,
     pub accent: String,
     pub max_results: usize,
 }
@@ -29,7 +34,7 @@ impl Default for Config {
         }
         let excludes = ["Windows", "$Recycle.Bin", "System Volume Information", "AppData", "ProgramData", "node_modules", "target"]
             .map(String::from).to_vec();
-        Self { roots, excludes, hidden: false, theme: "Tối".into(), bg: "#1f2228".into(), fg: "#f1f3f7".into(), width: 680, height: 460, anim: 120, sound: false, clipboard: true, shortcuts: "github=https://github.com".into(), accent: "#4f8cff".into(), max_results: 30 }
+        Self { roots, excludes, hidden: false, theme: "Tối".into(), bg: "#1f2228".into(), fg: "#f1f3f7".into(), width: 680, height: 460, anim: 120, sound: false, clipboard: true, shortcuts: "github=https://github.com".into(), font: "Segoe UI Variable Text".into(), font_size: 15, radius: 10, show_path: true, hide_blur: true, accent: "#4f8cff".into(), max_results: 30 }
     }
 }
 
