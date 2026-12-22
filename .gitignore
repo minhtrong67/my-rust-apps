@@ -1,18 +1,17 @@
-# Thư mục build của Rust (chứa file biên dịch rất nặng, bắt buộc phải bỏ qua)
+# Build artifacts
 /target/
 **/target/
 
-# File hệ thống của Windows (như file desktop.ini bạn vừa đính kèm)
-desktop.ini
-Thumbs.db
-ehthumbs.db
-
-# File cấu hình riêng của IDE / Code Editor
+# IDE & Editor
 .vscode/
 .idea/
 *.swp
 *.swo
 
-# File biến môi trường chứa mật khẩu / API key (nếu có)
+# OS files
+Thumbs.db
+.DS_Store
+
+# Environment & Secrets
 .env
-.env.local
+.env.*
