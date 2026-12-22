@@ -1,15 +1,22 @@
-# Build artifacts
+# Build & Packaging artifacts
 /target/
 **/target/
+/dist/
+**/dist/
+*.exe
+*.msi
+*.msix
 
 # IDE & Editor
 .vscode/
 .idea/
+.zed/
 *.swp
 *.swo
 
 # OS files
 Thumbs.db
+desktop.ini
 .DS_Store
 
 # Environment & Secrets

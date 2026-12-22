@@ -17,8 +17,9 @@
 
 ## 🚀 Build
 ```powershell
-cargo build --release
-iscc installer.iss   # Inno Setup 6, creates dist\setup.exe
+cd notepad
+cargo install cargo-packager --locked
+cargo packager --release   # creates dist\*-setup.exe
 ```
 
 ## 👤 Credits

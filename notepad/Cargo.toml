@@ -3,6 +3,10 @@ name = "notepad"
 version = "1.0.0"
 edition = "2021"
 
+[[bin]]
+name = "rust-note"
+path = "src/main.rs"
+
 [dependencies]
 gpui = "=0.2.2"
 gpui-component = "=0.5.1"

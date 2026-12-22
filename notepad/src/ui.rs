@@ -95,7 +95,7 @@ impl Notepad {
         let option = |id: usize, label: SharedString, on: bool| h_flex().id(("opt", id)).h(px(34.)).px_2().gap_2().flex_shrink_0()
             .rounded(px(4.)).when(on, |d| d.bg(hover)).hover(move |s| s.bg(hover))
             .child(div().w(px(3.)).h(px(16.)).rounded_full().when(on, |d| d.bg(cx.theme().primary))).child(label);
-        let fonts: Vec<_> = self.fonts.iter().filter(|f| !f.starts_with('.') && f.to_lowercase().contains(&q)).enumerate()
+        let fonts: Vec<_> = self.fonts.iter().filter(|f| self.drop == 1 && !f.starts_with('.') && f.to_lowercase().contains(&q)).enumerate()
             .map(|(i, f)| { let name = f.clone(); option(i, f.clone(), *f == self.family)
                 .on_click(cx.listener(move |t, _, w, cx| { t.family = name.clone(); t.drop = 0; t.save_session(w, cx); cx.notify(); })) })
             .collect();
@@ -125,7 +125,7 @@ impl Notepad {
             .children(names.into_iter().zip(0u8..).map(|(n, v)| div().id((key, v as usize)).px_3().py_1().rounded(px(4.))
                 .when(v != cur, |d| d.hover(move |s| s.bg(hover))).when(v == cur, |d| d.bg(cx.theme().primary).text_color(rgb(0xffffff))).child(n)
                 .on_click(cx.listener(move |t, _, w, cx| { f(t, v, w, cx); t.save_session(w, cx); cx.notify(); })))));
-        let logo = logo();
+        let logo = LOGO.clone();
         let inner = v_flex().w_full().max_w(px(720.)).mx_auto().gap_1()
             .child(h_flex().gap_3().child(glyph("\u{E72B}").id("back").p_2().rounded(px(4.)).hover(move |s| s.bg(hover))
                 .on_click(cx.listener(|t, _, w, cx| t.select(t.active, w, cx)))).child(div().text_2xl().child(tr("Cài đặt"))))
@@ -228,7 +228,10 @@ impl Notepad {
             .on_mouse_down_out(cx.listener(|t, _, w, cx| { t.palette = false; t.select(t.active, w, cx); }))
             .child(Input::new(&self.pal))
             .child(v_flex().id("cmds").max_h(px(380.)).overflow_y_scroll().children(rows));
-        deferred(div().absolute().top(px(48.)).left_0().w_full().flex().justify_center().child(fade("palette", panel))).with_priority(2)
+        let backdrop = div().absolute().top(px(40.)).left_0().right_0().bottom_0().occlude().bg(hsla(0., 0., 0., 0.55))
+            .flex().justify_center().items_start().pt_2().child(fade("palette", panel))
+            .with_animation("backdrop", Animation::new(std::time::Duration::from_millis(150)), |d, t| d.opacity(t));
+        deferred(backdrop).with_priority(2)
     }
 
     fn scroll_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -340,13 +343,13 @@ impl Render for Notepad {
         let accent = cx.theme().primary;
         let tab = &self.tabs[self.active];
         let pos = tab.input.read(cx).cursor_position();
-        let chars = tab.input.read(cx).value().chars().count();
+        let chars = tab.chars;
         window.set_window_title(&format!("{} - Rust Note", tab.title()));
 
         let control = |g: &'static str, area: WindowControlArea, h: Hsla| glyph(g).id(g).occlude()
             .w(px(46.)).h_full().flex().items_center().justify_center()
             .hover(move |s| s.bg(h)).window_control_area(area);
-        let title = h_flex().h(px(40.)).pl_3().gap_3().child(img(logo()).size(px(18.)))
+        let title = h_flex().h(px(40.)).pl_3().gap_3().child(img(LOGO.clone()).size(px(18.)))
             .child(div().flex_1().h_full().flex().items_center().text_xs()
                 .window_control_area(WindowControlArea::Drag)
                 .child(format!("{}{} - Rust Note", if tab.dirty { "● " } else { "" }, tab.title())))
@@ -436,7 +439,7 @@ impl Render for Notepad {
             fade(("panel", self.panel as usize), v_flex().absolute().top_2().right_4().p_2().gap_2().occlude()
                 .bg(card).border_1().border_color(line).rounded(px(8.)).shadow_lg().child(first).children(second))
         });
-        let long = self.in_settings || tab.input.read(cx).value().chars().nth(600).is_some();
+        let long = self.in_settings || tab.chars > 600;
         let to_top = long.then(|| ib("top", "\u{E74A}").absolute().bottom_4().right_5().bg(card).border_1().border_color(line)
             .shadow_md().occlude().on_click(cx.listener(|t, _, w, cx| t.scroll_top(w, cx))));
 
@@ -650,9 +653,8 @@ const SWATCHES: [u32; 17] = [0xf7803c, 0xc2540f, 0x8a3a1c, 0xc42b1c, 0x8c1f2a, 0
 
 fn accent_path() -> PathBuf { session().with_file_name("rust-note-accent.txt") }
 
-fn logo() -> Arc<Image> {
-    Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/icon.png").to_vec()))
-}
+static LOGO: std::sync::LazyLock<Arc<Image>> = std::sync::LazyLock::new(||
+    Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/icon.png").to_vec())));
 
 fn system_accent() -> u32 {
     #[cfg(windows)]

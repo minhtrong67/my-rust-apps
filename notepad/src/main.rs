@@ -17,6 +17,7 @@ struct Tab {
     path: Option<PathBuf>,
     input: Entity<InputState>,
     dirty: bool,
+    chars: usize,
     encoding: Encoding,
     crlf: bool,
     _sub: Subscription,
@@ -40,20 +41,21 @@ impl Notepad {
     fn add_tab(&mut self, path: Option<PathBuf>, text: String, encoding: Encoding, crlf: bool,
         window: &mut Window, cx: &mut Context<Self>) {
         let wrap = self.wrap;
+        let chars = text.chars().count();
         if let Some(p) = &path { ui::add_recent(p); }
         let input = cx.new(|cx| InputState::new(window, cx)
             .code_editor("text").line_number(self.lines).searchable(true)
             .soft_wrap(wrap).default_value(text));
         let id = self.next_id;
         self.next_id += 1;
-        let _sub = cx.subscribe_in(&input, window, move |this, _, ev: &InputEvent, _, cx| {
+        let _sub = cx.subscribe_in(&input, window, move |this, state, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
-                if let Some(t) = this.tabs.iter_mut().find(|t| t.id == id) { t.dirty = true; }
+                if let Some(t) = this.tabs.iter_mut().find(|t| t.id == id) { t.dirty = true; t.chars = state.read(cx).value().chars().count(); }
             }
             cx.notify();
         });
         cx.observe(&input, |_, _, cx| cx.notify()).detach(); // cập nhật Ln/Col
-        self.tabs.push(Tab { id, path, input, dirty: false, encoding, crlf, _sub });
+        self.tabs.push(Tab { id, path, input, dirty: false, chars, encoding, crlf, _sub });
         self.select(self.tabs.len() - 1, window, cx);
     }
 
@@ -64,6 +66,7 @@ impl Notepad {
     fn select(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = ix;
         self.in_settings = false;
+        (self.fonts, self.drop) = (Vec::new(), 0); // chỉ giữ danh sách phông khi ở Cài đặt
         self.tabs[ix].input.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
@@ -193,7 +196,7 @@ fn main() {
             "ctrl-tab" => NextTab, "ctrl-shift-tab" => PrevTab, "secondary-=" => ZoomIn,
             "secondary--" => ZoomOut, "secondary-0" => ZoomReset, "alt-z" => ToggleWrap,
             "secondary-b" => ToggleSidebar, "secondary-shift-l" => ToggleTheme, "f5" => InsertTime, "secondary-h" => Replace,
-            "secondary-g" => GoTo, "secondary-," => OpenSettings, "secondary-shift-p" => Palette, "escape" => Dismiss);
+            "secondary-g" => GoTo, "secondary-," => OpenSettings, "secondary-shift-p" => Palette, "secondary-k" => Palette, "escape" => Dismiss);
         cx.on_window_closed(|cx| if cx.windows().is_empty() { cx.quit() }).detach();
 
         cx.open_window(WindowOptions {
