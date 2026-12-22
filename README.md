@@ -1,124 +1,60 @@
-<div align="center">
+# My Rust Apps
 
-# 🦀 My Rust Apps
+A collection of lightweight, native Windows utilities built with Rust, `gpui`, `egui`, and `Slint`. These tools avoid embedded web browsers to guarantee instant launch times and minimal memory consumption.
 
-**Native Windows desktop apps written in Rust, built as fast and lightweight alternatives to everyday built-in software.**
+## Workspace Overview
 
-[![Rust](https://img.shields.io/badge/Rust-Native-DEA584?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![egui](https://img.shields.io/badge/GUI-egui-4B8BBE?style=for-the-badge)](https://github.com/emilk/egui)
-[![Slint](https://img.shields.io/badge/GUI-Slint-2379F4?style=for-the-badge)](https://slint.dev)
-[![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#-requirements)
+Unlike isolated projects, this repository uses a shared Cargo workspace at the root level. All member apps share dependencies and compile output inside a single `target/` folder to save disk space and speed up builds.
 
-[Apps](#-apps) •
-[Requirements](#-requirements) •
-[Getting started](#-getting-started) •
-[Repository structure](#-repository-structure) •
-[Contributing](#-contributing)
+## Included Applications
 
-</div>
+- **Notepad** (`notepad/`): A fast, distraction-free plain text editor.
 
----
+## Prerequisites
 
-## 📖 Overview
+- 64-bit Windows 10 or Windows 11
+- Stable Rust toolchain via `rustup`
+- Microsoft C++ Build Tools (MSVC)
 
-**My Rust Apps** is a collection of small desktop programs that rewrite common built-in desktop software as **native Rust applications**. They use no web view and no embedded browser, so they stay small, start quickly and use little memory.
+## Quick Start
 
-Each app is an independent Cargo project in its own folder, using Rust-native GUI toolkits such as [egui](https://github.com/emilk/egui) and [Slint](https://slint.dev).
-
-### Goals
-
-- ⚡ **Fast**: native binaries with instant startup
-- 🪶 **Light**: low memory use and small executables
-- 🧩 **Focused**: each app does one job well
-- 🦀 **Pure Rust**: Cargo-based, easy to build from source
-
----
-
-## 📱 Apps
-
-| App | Folder | Description |
-| --- | ------ | ----------- |
-| 📁 **Rust File** | [`rust-file`](./rust-file) | Native file explorer. |
-| 🖼️ **Rust Photos** | [`rust-photos`](./rust-photos) | Native photo viewer. |
-
-> 📝 The descriptions above are based on folder names only. Add the real feature list, screenshots and keyboard shortcuts for each app.
-
----
-
-## 💻 Requirements
-
-- **Windows 10 or 11** (64-bit)
-- **Rust toolchain** (stable), installed with [rustup](https://rustup.rs)
-- **Visual Studio C++ Build Tools** (MSVC) for the default Windows Rust target
-
----
-
-## 🚀 Getting Started
-
-### Clone the repository
+Clone the source code and enter the workspace directory:
 
 ```bash
 git clone https://github.com/minhtrong67/my-rust-apps.git
 cd my-rust-apps
 ```
 
-### Run an app
+Launch a specific member package directly from the root folder:
 
 ```bash
-cd rust-file       # or rust-photos
-cargo run --release
+cargo run --release -p notepad
 ```
 
-### Build an executable
+Compile all workspace members into standalone binaries:
 
 ```bash
-cd rust-file
 cargo build --release
 ```
 
-The binary is written to `target/release/` inside the app folder.
+Compiled executables are placed in `target/release/`.
 
----
-
-## 📁 Repository Structure
+## Directory Layout
 
 ```text
 my-rust-apps/
-├── rust-file/       # Native file explorer
-├── rust-photos/     # Native photo viewer
+├── notepad/          # Native text editor crate
+├── Cargo.toml        # Root workspace configuration
+├── Cargo.lock        # Shared dependency lockfile
 └── README.md
 ```
 
-Each app folder is a standalone Cargo project with its own `Cargo.toml` and `src/`.
+## Contributing
 
----
+1. Fork the project and create a feature branch.
+2. Format your code with `cargo fmt` and lint with `cargo clippy`.
+3. Submit a pull request detailing your changes.
 
-## 🧰 Tech Stack
+## License
 
-| Area | Technology |
-| ---- | ---------- |
-| Language | Rust |
-| Build system | Cargo |
-| GUI | egui, Slint |
-| Platform | Windows (native) |
-
----
-
-## 🤝 Contributing
-
-Issues and pull requests are welcome.
-
-1. Fork the repository
-2. Create a branch: `git checkout -b feat/my-change`
-3. Run `cargo fmt` and `cargo clippy` before committing
-4. Open a pull request describing what changed and how you tested it
-
----
-
-## 📄 License
-
-No license file is included yet. Add a `LICENSE` file (for example MIT or Apache 2.0) to define how others may use this code.
-
-## 👤 Author
-
-**minhtrong67** · [GitHub](https://github.com/minhtrong67)
+This repository does not currently include a license file.
