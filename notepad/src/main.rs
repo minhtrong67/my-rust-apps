@@ -33,7 +33,7 @@ impl Tab {
 struct Notepad { tabs: Vec<Tab>, active: usize, next_id: u64, wrap: bool, sidebar: bool, font: f32,
     status: bool, family: SharedString, menu: Option<usize>, panel: u8,
     lines: bool, horizontal: bool, remember: bool, maximized: bool,
-    mica: bool, drop: u8, theme: u8, lang: u8, palette: bool, pick: usize, pal: Entity<InputState>, case: bool, hit: bool, replace_open: bool,
+    drop: u8, theme: u8, lang: u8, palette: bool, pick: usize, pal: Entity<InputState>, case: bool, hit: bool, replace_open: bool,
     scroll: ScrollHandle, fbox: Entity<InputState>, in_settings: bool, fonts: Vec<SharedString>, focus: FocusHandle,
     find: Entity<InputState>, repl: Entity<InputState> }
 

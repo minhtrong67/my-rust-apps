@@ -4,14 +4,18 @@ use gpui_component::switch::Switch;
 use gpui_component::input::{Escape, MoveDown, MoveToStart, MoveUp, Search};
 use gpui_component::input::{Copy, Cut, Paste, Position, Redo, SelectAll, Undo};
 
-const ICONS: &str = "Segoe Fluent Icons";
+/// Windows 11 có Segoe Fluent Icons; Windows 10 dùng Segoe MDL2 Assets (cùng mã ký tự).
+static ICONS: std::sync::LazyLock<&str> = std::sync::LazyLock::new(|| {
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    if PathBuf::from(windir).join("Fonts\\SegoeIcons.ttf").exists() { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" }
+});
 const W: f32 = 232.;
 
 fn session() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("notepad-gpui-session.txt")
 }
 
-fn glyph(g: &'static str) -> Div { div().font_family(ICONS).text_size(px(13.)).child(g) }
+fn glyph(g: &'static str) -> Div { div().font_family(*ICONS).text_size(px(13.)).child(g) }
 
 fn item(id: &'static str, label: &'static str, key: &'static str, hover: Hsla, a: impl Action) -> Stateful<Div> {
     h_flex().id(id).h(px(32.)).px_3().gap_6().justify_between().rounded(px(4.)).hover(move |s| s.bg(hover))
@@ -42,7 +46,7 @@ impl Notepad {
             status: flag(2, true), sidebar: flag(3, true),
             font: head.get(4).and_then(|v| v.parse().ok()).unwrap_or(14.),
             family: "Consolas".into(), menu: None, panel: 0, find, repl, lines: flag(5, false), horizontal: flag(6, false),
-            mica: flag(7, true), remember: flag(8, true), maximized: flag(9, false), drop: 0, theme, lang, palette: false, pick: 0,
+            remember: flag(8, true), maximized: flag(9, false), drop: 0, theme, lang, palette: false, pick: 0,
             pal: cx.new(|cx| InputState::new(window, cx).placeholder(tr("Nhập lệnh…"))), in_settings: false,
             fonts: vec![], case: false, hit: false, replace_open: false, scroll: ScrollHandle::new(),
             fbox: cx.new(|cx| InputState::new(window, cx).placeholder(tr("Tìm phông chữ"))), focus: cx.focus_handle() };
@@ -75,7 +79,7 @@ impl Notepad {
         let b = wb.get_bounds();
         let mut s = [self.theme, self.wrap as u8, self.status as u8, self.sidebar as u8].map(|v| v.to_string()).join(",");
         s += &format!(",{}", self.font);
-        for v in [self.lines, self.horizontal, self.mica, self.remember, self.maximized] { s += &format!(",{}", v as u8); }
+        for v in [self.lines, self.horizontal, false /* ô cũ, giữ định dạng file */, self.remember, self.maximized] { s += &format!(",{}", v as u8); }
         for v in [b.origin.x, b.origin.y, b.size.width, b.size.height] { s += &format!(",{}", f32::from(v)); }
         s += &format!(",{}\n{}\n", matches!(wb, WindowBounds::Maximized(_)) as u8, self.family);
         for p in self.tabs.iter().filter_map(|t| t.path.as_ref()) { s += &format!("{}\n", p.display()); }
@@ -148,7 +152,6 @@ impl Notepad {
             })
             .child(toggle(tr("Tab ngang"), self.horizontal, |t, _, _| t.horizontal = !t.horizontal))
             .child(toggle(tr("Thanh trạng thái"), self.status, |t, _, _| t.status = !t.status))
-            .child(toggle(tr("Hiệu ứng Mica"), self.mica, |t, w, cx| { t.mica = !t.mica; apply_mica(w, cx, t.mica); }))
             .child(head(tr("Soạn thảo")))
             .child(toggle(tr("Số dòng"), self.lines, |t, w, cx| {
                 t.lines = !t.lines;
@@ -184,7 +187,8 @@ impl Notepad {
         let dark = match self.theme { 0 => false, 1 => true,
             _ => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark) };
         Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx);
-        apply_mica(window, cx, self.mica);
+        plain_text(cx);
+        window.refresh();
     }
 
     fn commands(&self, cx: &App) -> Vec<(&'static str, &'static str, &'static str, &'static str, Box<dyn Action>)> {
@@ -447,7 +451,7 @@ impl Render for Notepad {
         let editor = (!self.in_settings).then(|| div().flex_1().min_h_0().p_2().font_family(self.family.clone())
             .child(Input::new(&tab.input).h_full().appearance(false).text_color(fg).text_size(px(self.font))));
 
-        v_flex().size_full().relative().when(!self.mica, |d| d.bg(base)).text_color(fg).text_sm().font_family("Segoe UI").key_context("Notepad").capture_action(cx.listener(|t, _: &Search, w, cx| { cx.stop_propagation(); t.open_find(false, w, cx); }))
+        v_flex().size_full().relative().bg(base).text_color(fg).text_sm().font_family("Segoe UI").key_context("Notepad").capture_action(cx.listener(|t, _: &Search, w, cx| { cx.stop_propagation(); t.open_find(false, w, cx); }))
             .on_action(cx.listener(|t, _: &NewTab, w, cx| t.new_tab(w, cx)))
             .on_action(cx.listener(|t, _: &Open, w, cx| t.open(w, cx)))
             .on_action(cx.listener(|t, _: &Save, w, cx| t.save(t.tabs[t.active].id, false, false, w, cx)))
@@ -476,7 +480,7 @@ impl Render for Notepad {
             .child(title).child(bar)
             .when(flat, |d| d.child(h_flex().id("top").px_2().gap_1().overflow_x_scroll().children(top_tabs)))
             .child(div().flex().flex_1().min_h_0().child(side)
-                .child(v_flex().flex_1().min_w_0().h_full().relative().bg(if self.mica { layer.opacity(0.6) } else { layer }).rounded_tl(px(8.)).gap_1()
+                .child(v_flex().flex_1().min_w_0().h_full().relative().bg(layer).rounded_tl(px(8.)).gap_1()
                     .children(editor).children(page).children(panel).children(to_top)))
             .when(self.status, |d| d.child(h_flex().h(px(28.)).px_4().gap_6().text_xs()
                 .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
@@ -514,24 +518,6 @@ pub(super) fn plain_text(cx: &mut App) {
     h.style.editor_line_number = Some(dim);
     h.style.editor_active_line_number = Some(theme.primary);
     theme.highlight_theme = Arc::new(h);
-}
-
-fn apply_mica(window: &mut Window, cx: &mut App, on: bool) {
-    plain_text(cx);
-    if on { Theme::global_mut(cx).background.a = 0.; }
-    #[cfg(windows)]
-    if let Ok(h) = raw_window_handle::HasWindowHandle::window_handle(window) {
-        if let raw_window_handle::RawWindowHandle::Win32(h) = h.as_raw() {
-            use windows_sys::Win32::{Graphics::Dwm::*, UI::Controls::MARGINS};
-            let (hwnd, kind) = (h.hwnd.get() as _, if on { 2i32 } else { 1 });
-            let m = if on { -1 } else { 0 };
-            unsafe {
-                DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: m, cxRightWidth: m, cyTopHeight: m, cyBottomHeight: m });
-                DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE as _, &kind as *const i32 as _, 4);
-            }
-        }
-    }
-    window.refresh();
 }
 
 pub(super) fn window_bounds(cx: &App) -> Option<WindowBounds> {
@@ -605,7 +591,6 @@ pub(super) fn tr(vi: &'static str) -> &'static str {
         "Hệ thống" => "System",
         "Ngôn ngữ" => "Language",
         "Tab ngang" => "Horizontal tabs",
-        "Hiệu ứng Mica" => "Mica effect",
         "Soạn thảo" => "Editor",
         "Số dòng" => "Line numbers",
         "Cỡ chữ" => "Font size",
