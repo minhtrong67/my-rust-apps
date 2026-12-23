@@ -1,21 +1,38 @@
 [workspace]
 resolver = "2"
 members = ["*"]
+# `*` matches every folder here, so list the ones that are not crates.
 exclude = [
-    "target",
     ".git",
+    ".github",
     ".vscode",
+    ".cargo",
+    ".idea",
+    "target",
+    "docs",
+    "assets",
+    "scripts",
+    "dist",
 ]
 
 [profile.dev]
 debug = 0
 
+# Optimize dependencies in dev builds so GPUI and image decoding stay smooth.
 [profile.dev.package."*"]
 opt-level = 2
 
+# Small binaries, for the other apps in this workspace.
 [profile.release]
 opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# For rsphotos: cargo build --profile viewer -p rsphotos
+# Output: target/viewer/rsphotos.exe
+[profile.viewer]
+inherits = "release"
+opt-level = 3       # faster image decoding and editing
+panic = "unwind"    # a broken image shows an error instead of closing the app
