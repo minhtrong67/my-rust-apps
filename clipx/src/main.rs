@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
+mod ui;
 use std::{cell::RefCell, ptr::{null, null_mut}, sync::{Mutex, atomic::{AtomicIsize, Ordering::SeqCst}}};
-use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{DataExchange::*, LibraryLoader::*, Memory::*, Registry::*}, Globalization::*,
+use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{DataExchange::*, LibraryLoader::*, Memory::*, Registry::*}, Globalization::*, System::Diagnostics::Debug::*,
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}};
 
 const TEXT: u32 = 13;
@@ -17,8 +18,33 @@ static DISK: Mutex<()> = Mutex::new(());
 static SEQ: AtomicIsize = AtomicIsize::new(0);
 static EN: AtomicIsize = AtomicIsize::new(0);
 const NONE: usize = usize::MAX;
+static LINE: AtomicIsize = AtomicIsize::new(0); // dòng vẽ gần nhất, để ghi log lỗi
+fn log(msg: String) {
+    use std::io::Write;
+    let p = path().replace(".bin", "-crash.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) { let _ = writeln!(f, "{msg} (draw line {})", LINE.load(SeqCst)); }
+}
+unsafe extern "system" fn on_fault(p: *mut EXCEPTION_POINTERS) -> i32 {
+    let r = &*(*p).ExceptionRecord;
+    if r.ExceptionCode as u32 == 0xC000_0005 { log(format!("access violation at {:p}, exe base {:p}", r.ExceptionAddress, GetModuleHandleW(null()))); }
+    0
+}
 const PERSONAL: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-const EMOJI: &str = "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 🤗 🤭 🤫 🤔 🤐 😐 😶 😏 😒 🙄 😬 😌 😔 😪 😴 😷 🤒 🤢 🤮 🥵 🥶 🥴 😵 🤯 🥳 😎 🤓 😕 😟 🙁 😮 😲 😳 🥺 😨 😰 😢 😭 😱 😤 😡 🤬 💀 💩 🤡 👻 👍 👎 👌 ✌ 🤞 🤙 👈 👉 👆 👇 ✋ 👋 👏 🙌 🙏 💪 👀 ❤ 🧡 💛 💚 💙 💜 🖤 💔 💯 🔥 ✨ ⭐ 🎉 🎁 ✅ ❌ ❓ ❗ ⚠ 🚀 💡 📌 📎 📅 📝 💻 📱 ☕ 🍕 🎵";
+// Emoji lấy theo các dải Unicode, hiển thị bằng Segoe UI Emoji của Windows
+fn emojis() -> &'static [String] {
+    static E: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    E.get_or_init(|| {
+        const R: [(u32, u32); 14] = [(0x1F600, 0x1F644), (0x1F910, 0x1F92F), (0x1F970, 0x1F976), (0x1F440, 0x1F450), (0x1F64C, 0x1F64F), (0x1F493, 0x1F49F),
+            (0x1F400, 0x1F43E), (0x1F980, 0x1F9AE), (0x1F345, 0x1F37F), (0x1F950, 0x1F96F), (0x1F380, 0x1F393), (0x1F3A0, 0x1F3C4), (0x1F680, 0x1F6A4), (0x1F4A0, 0x1F4FC)];
+        "❤️ ✨ ⭐ ✅ ❌ ⚠️ ✌️ ☕".split_whitespace().map(String::from).chain(R.iter().flat_map(|&(a, b)| a..=b).filter_map(char::from_u32).map(String::from)).collect()
+    })
+}
+fn palette(dark: bool) -> [u32; 6] {
+    if dark { [0x202020, 0x2b2b2b, 0x3a3a3a, 0xffffff, 0x9a9a9a, 0xffcd60] } else { [0xf3f3f3, 0xffffff, 0xf2e6da, 0x1a1a1a, 0x666666, 0xc06700] }
+}
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    (0..3).fold(0, |r, i| { let p = |c: u32| ((c >> (i * 8)) & 255) as f32; r | (((p(a) + (p(b) - p(a)) * t) as u32) << (i * 8)) })
+}
 fn t<'a>(vi: &'a str, en: &'a str) -> &'a str { if EN.load(SeqCst) == 1 { en } else { vi } }
 unsafe fn apply(a: &mut App) {
     EN.store((a.cfg[0] == 2 || (a.cfg[0] == 0 && GetUserDefaultUILanguage() & 0x3ff != 0x2a)) as isize, SeqCst);
@@ -40,7 +66,7 @@ unsafe fn logo() -> HICON {
 #[derive(Clone)]
 struct Item { kind: u32, pin: bool, data: Vec<u8>, text: String, key: String }
 #[derive(Default)]
-struct App { items: Vec<Item>, query: Vec<u16>, sel: usize, top: usize, prev: isize, scale: i32, fonts: [isize; 4], tab: usize, dark: bool, paused: bool, hover: usize, keys: bool, drag: bool, blink: bool, modal: bool, cfg: [u8; 5], icon: isize }
+struct App { items: Vec<Item>, query: Vec<u16>, sel: usize, top: usize, prev: isize, scale: i32, fonts: [isize; 4], tab: usize, dark: bool, paused: bool, hover: usize, keys: bool, drag: bool, blink: bool, modal: bool, cfg: [u8; 5], icon: isize, scroll: f32, tabx: f32, glow: f32, fab: f32, slide: i32, pos: (i32, i32), hot: u8 }
 thread_local!(static APP: RefCell<App> = RefCell::new(App::default()));
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
@@ -81,7 +107,7 @@ impl App {
     }
     fn set_tab(&mut self, t: usize) { self.tab = t; self.sel = 0; self.top = 0; self.hover = NONE; self.keys = false; }
     // (tổng số hàng, số hàng nhìn thấy)
-    fn page(&self) -> (usize, usize) { match self.tab { 3 => ((EMOJI.split_whitespace().count() + 7) / 8, 9), 6 => (8, 8), _ => (self.view().len(), ROWS) } }
+    fn page(&self) -> (usize, usize) { match self.tab { 3 => ((emojis().len() + 7) / 8, 9), 6 => (8, 8), _ => (self.view().len(), ROWS) } }
     fn clamp(&mut self) {
         let (n, r) = self.page();
         self.top = self.top.min(n.saturating_sub(r));
@@ -206,6 +232,12 @@ unsafe fn toggle(h: HWND) {
     let r = mi.rcWork;
     SetWindowPos(h, HWND_TOPMOST, c.x.min(r.right - w).max(r.left), c.y.min(r.bottom - hh).max(r.top), w, hh, SWP_SHOWWINDOW);
     SetForegroundWindow(h);
+    APP.with_borrow_mut(|a| {
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(h, &mut r);
+        a.pos = (r.left, r.top); a.slide = a.s(14); a.scroll = 0.0; a.tabx = 0.0; a.fab = 0.0; a.hot = 0;
+    });
+    SetTimer(h, 2, 15, None);
     InvalidateRect(h, null(), 0);
 }
 // mode: 0 dán, C chỉ sao chép, U IN HOA, L chữ thường, T cắt khoảng trắng
@@ -240,25 +272,15 @@ unsafe fn autostart(on: bool) {
     let v = wide(&format!("\"{}\"", exe.display()));
     RegSetKeyValueW(HKEY_CURRENT_USER, k.as_ptr(), n.as_ptr(), REG_SZ, v.as_ptr() as _, (v.len() * 2) as u32);
 }
-unsafe fn menu(h: HWND, items: &[(usize, &str)]) -> i32 {
-    let m = CreatePopupMenu();
-    for &(id, label) in items { AppendMenuW(m, MF_STRING, id, wide(label).as_ptr()); }
-    let mut c = POINT { x: 0, y: 0 };
-    GetCursorPos(&mut c);
-    SetForegroundWindow(h);
-    let id = TrackPopupMenu(m, TPM_RETURNCMD, c.x, c.y, 0, h, null());
-    DestroyMenu(m);
+unsafe fn menu(h: HWND, items: &[(usize, &str)]) -> usize {
+    let (pal, scale, font) = APP.with_borrow_mut(|a| { a.modal = true; (palette(a.dark), a.scale, a.fonts[0]) });
+    let id = ui::popup(h, items, pal, scale, font);
+    APP.with_borrow_mut(|a| a.modal = false);
+    if IsWindowVisible(h) != 0 { SetForegroundWindow(h); }
     id
 }
 unsafe fn clear(h: HWND, all: bool) {
-    if all {
-        APP.with_borrow_mut(|a| a.modal = true);
-        let msg = wide(t("Xoá tất cả, kể cả mục đã ghim?", "Delete everything, including pinned items?"));
-        let ok = MessageBoxW(h, msg.as_ptr(), wide("ClipX").as_ptr(), MB_OKCANCEL | MB_ICONWARNING | MB_TOPMOST) == IDOK;
-        APP.with_borrow_mut(|a| a.modal = false);
-        SetForegroundWindow(h);
-        if !ok { return; }
-    }
+    if all && menu(h, &[(0, t("Xoá cả mục đã ghim?", "Delete pinned items too?")), (1, t("Xoá tất cả", "Delete everything")), (2, t("Huỷ", "Cancel"))]) != 1 { return; }
     edit(h, |a| { a.items.retain(|x| !all && x.pin); a.save(); });
 }
 unsafe fn clear_menu(h: HWND) {
@@ -294,21 +316,22 @@ unsafe fn edit(h: HWND, f: impl FnOnce(&mut App)) {
 }
 fn remove(a: &mut App) { if let Some(&i) = a.view().get(a.sel) { a.items.remove(i); a.save(); } }
 fn pin(a: &mut App) { if let Some(&i) = a.view().get(a.sel) { a.items[i].pin ^= true; a.save(); } }
+#[track_caller]
 unsafe fn text(dc: HDC, font: isize, s: &str, mut r: RECT, color: u32, flags: u32) {
+    LINE.store(std::panic::Location::caller().line() as isize, SeqCst);
     // DrawTextW với chuỗi rỗng sẽ đọc con trỏ treo của Vec rỗng => crash
     if s.is_empty() { return; }
     SelectObject(dc, font as HGDIOBJ);
-    let t: Vec<u16> = s.encode_utf16().take(300).collect();
+    // Luôn có ký tự 0 kết thúc và chừa chỗ, phòng khi Windows đọc/ghi quá độ dài
+    let mut t: Vec<u16> = s.encode_utf16().take(300).collect();
+    let len = t.len() as i32;
+    t.extend([0; 8]);
     SetTextColor(dc, color);
-    DrawTextW(dc, t.as_ptr(), t.len() as i32, &mut r, flags | DT_NOPREFIX);
+    DrawTextW(dc, t.as_mut_ptr(), len, &mut r, flags | DT_NOPREFIX);
 }
-unsafe fn round(dc: HDC, r: RECT, color: u32, border: u32, radius: i32) {
-    let (b, p) = (CreateSolidBrush(color), CreatePen(PS_SOLID, 1, border));
-    let (ob, op) = (SelectObject(dc, b), SelectObject(dc, p));
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
-    SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b); DeleteObject(p);
-}
+#[track_caller]
 unsafe fn image(dc: HDC, d: &[u8], r: RECT) {
+    LINE.store(std::panic::Location::caller().line() as isize, SeqCst);
     if d.len() < 40 { return; }
     let n = |o: usize| i32::from_le_bytes(d[o..o + 4].try_into().unwrap());
     let (hs, w, h) = (n(0) as usize, n(4), n(8).abs());
@@ -322,84 +345,60 @@ unsafe fn image(dc: HDC, d: &[u8], r: RECT) {
     SetStretchBltMode(dc, HALFTONE);
     StretchDIBits(dc, r.left, r.top, dw, dh, 0, 0, w, h, d[off..].as_ptr() as _, d.as_ptr() as _, DIB_RGB_COLORS, SRCCOPY);
 }
-unsafe fn paint(h: HWND) {
-    let mut ps: PAINTSTRUCT = std::mem::zeroed();
-    let screen = BeginPaint(h, &mut ps);
-    let mut c: RECT = std::mem::zeroed();
-    GetClientRect(h, &mut c);
-    let dc = CreateCompatibleDC(screen);
-    let bmp = CreateCompatibleBitmap(screen, c.right, c.bottom);
-    let old = SelectObject(dc, bmp);
-    APP.with_borrow(|a| {
-        // Màu theo COLORREF (BGR)
-        let [bg, card, hi, fg, sub, acc] = if a.dark { [0x202020, 0x2b2b2b, 0x353535, 0xffffff, 0x9a9a9a, 0xffcd60] }
-            else { [0xf3f3f3, 0xffffff, 0xfbf3ea, 0x1a1a1a, 0x666666, 0xc06700] };
-        let s = |v| a.s(v);
-        let rc = |x, y, r, b| RECT { left: s(x), top: s(y), right: s(r), bottom: s(b) };
-        let [main, small, icon, emoji] = a.fonts;
-        SetBkMode(dc, TRANSPARENT as _);
-        let b = CreateSolidBrush(bg); FillRect(dc, &c, b); DeleteObject(b);
-        let view = a.view();
-        DrawIconEx(dc, s(12), s(12), a.icon as HICON, s(24), s(24), 0, null_mut(), DI_NORMAL);
-        text(dc, main, if a.tab == 6 { t("Cài đặt", "Settings") } else if a.paused { t("Đang tạm dừng", "Paused") } else { "ClipX" }, rc(44, 8, 300, 40), fg, ONE);
-        text(dc, icon, "\u{E74D}", rc(328, 8, 358, 40), sub, ONE | DT_CENTER);
-        text(dc, icon, "\u{E713}", rc(360, 8, 390, 40), if a.tab == 6 { acc } else { sub }, ONE | DT_CENTER);
-        if a.tab != 6 {
-            round(dc, rc(10, 44, 390, 80), card, if a.query.is_empty() { hi } else { acc }, s(10));
-            text(dc, icon, "\u{E721}", rc(18, 44, 40, 80), sub, ONE);
-            let q = String::from_utf16_lossy(&a.query);
-            let caret = if a.blink { "|" } else { "" };
-            if q.is_empty() { text(dc, main, caret, rc(44, 44, 50, 80), fg, ONE); text(dc, main, t("Gõ để tìm…", "Type to search…"), rc(50, 44, 380, 80), sub, ONE); }
-            else { text(dc, main, &format!("{q}{caret}"), rc(46, 44, 380, 80), fg, ONE); }
+unsafe fn paint(h: HWND) { ui::buffered(h, |dc, c| APP.with_borrow(|a| draw(a, dc, c))); }
+unsafe fn solid(dc: HDC, r: RECT, color: u32) { let b = CreateSolidBrush(color); FillRect(dc, &r, b); DeleteObject(b); }
+unsafe fn draw(a: &App, dc: HDC, c: RECT) {
+    let [bg, card, hi, fg, sub, acc] = palette(a.dark);
+    let s = |v: i32| a.s(v);
+    let rc = |x, y, r, b| RECT { left: s(x), top: s(y), right: s(r), bottom: s(b) };
+    let [main, small, icon, _] = a.fonts;
+    let glow = a.glow / 100.0;
+    let shade = |on: bool, base: u32| if on { mix(base, hi, glow) } else { base };
+    let center = ONE | DT_CENTER;
+    let off = a.scroll as i32;
+    let view = a.view();
+    solid(dc, c, bg);
+    SetBkMode(dc, TRANSPARENT as _);
+    if a.tab == 3 {
+        let list = emojis();
+        let mut cells = Vec::new();
+        let mut hover = None;
+        for i in (off / 46) as usize * 8..list.len().min((off / 46) as usize * 8 + 80) {
+            let (x, y) = (12 + (i % 8) as i32 * 47, 122 + (i / 8) as i32 * 46 - off);
+            let r = rc(x, y, x + 45, y + 44);
+            if i == a.hover { hover = Some((r, shade(true, bg))); }
+            cells.push((list[i].as_str(), r));
         }
-        for (i, glyph) in ["\u{E8FD}", "\u{E718}", "\u{E8D2}", "\u{E76E}", "\u{EB9F}", "\u{E8A5}"].iter().enumerate().take(if a.tab == 6 { 0 } else { 6 }) {
-            let x = 10 + i as i32 * 63;
-            let on = i == a.tab;
-            if on { round(dc, rc(x + 4, 86, x + 59, 114), hi, hi, s(12)); round(dc, rc(x + 22, 113, x + 41, 117), acc, acc, s(4)); }
-            text(dc, icon, glyph, rc(x, 86, x + 63, 114), if on { fg } else { sub }, ONE | DT_CENTER);
+        ui::emojis(dc, s(24) as f32, bg, hover, &cells);
+    } else if a.tab == 6 {
+        let onoff = |v: bool| if v { t("Bật", "On") } else { t("Tắt", "Off") };
+        let sys = t("Hệ thống", "System");
+        let set = [
+            ("\u{E7E8}", t("Khởi động cùng Windows", "Start with Windows"), onoff(registry(RUN, "ClipX").is_some())),
+            ("\u{E774}", t("Ngôn ngữ", "Language"), [sys, "Tiếng Việt", "English"][a.cfg[0] as usize % 3]),
+            ("\u{E790}", t("Giao diện", "Theme"), [sys, t("Tối", "Dark"), t("Sáng", "Light")][a.cfg[1] as usize % 3]),
+            ("\u{E81C}", t("Số mục lưu tối đa", "History limit"), ["200", "1000", "5000", "∞"][a.cfg[2] as usize % 4]),
+            ("\u{E77F}", t("Tự dán khi chọn", "Paste on select"), onoff(a.cfg[3] == 1)),
+            ("\u{EB9F}", t("Lưu hình ảnh", "Save images"), onoff(a.cfg[4] == 1)),
+            ("\u{E74D}", t("Xoá lịch sử (giữ ghim)", "Clear (keep pinned)"), ""),
+            ("\u{E7BA}", t("Xoá tất cả", "Clear all"), ""),
+        ];
+        for (i, (glyph, label, value)) in set.iter().enumerate() {
+            let y = 46 + i as i32 * 50;
+            let f = shade(i == a.hover || (a.keys && i == a.sel), card);
+            ui::round(dc, rc(10, y, 390, y + 44), f, f, s(12));
+            text(dc, icon, glyph, rc(20, y, 50, y + 44), acc, ONE);
+            text(dc, main, label, rc(56, y, 290, y + 44), fg, ONE);
+            text(dc, main, value, rc(270, y, 378, y + 44), sub, ONE | DT_RIGHT);
         }
-        let (total, rows) = a.page();
-        if a.tab != 6 && total > rows {
-            let len = (414 * rows / total).max(24) as i32;
-            let y = 122 + (414 - len) * a.top as i32 / (total - rows) as i32;
-            round(dc, rc(393, y, 398, y + len), sub, sub, s(5));
-        }
-        if a.tab == 3 {
-            for (i, e) in EMOJI.split_whitespace().enumerate().skip(a.top * 8).take(72) {
-                let (x, y) = (12 + (i % 8) as i32 * 47, 122 + (i / 8 - a.top) as i32 * 46);
-                if i == a.hover { round(dc, rc(x, y, x + 45, y + 44), hi, hi, s(10)); }
-                text(dc, emoji, e, rc(x, y, x + 45, y + 44), fg, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-            }
-        }
-        if a.tab == 6 {
-            let onoff = |v: bool| if v { t("Bật", "On") } else { t("Tắt", "Off") };
-            let sys = t("Hệ thống", "System");
-            let set = [
-                ("\u{E7E8}", t("Khởi động cùng Windows", "Start with Windows"), onoff(registry(RUN, "ClipX").is_some())),
-                ("\u{E774}", t("Ngôn ngữ", "Language"), [sys, "Tiếng Việt", "English"][a.cfg[0] as usize % 3]),
-                ("\u{E790}", t("Giao diện", "Theme"), [sys, t("Tối", "Dark"), t("Sáng", "Light")][a.cfg[1] as usize % 3]),
-                ("\u{E81C}", t("Số mục lưu tối đa", "History limit"), ["200", "1000", "5000", "∞"][a.cfg[2] as usize % 4]),
-                ("\u{E77F}", t("Tự dán khi chọn", "Paste on select"), onoff(a.cfg[3] == 1)),
-                ("\u{EB9F}", t("Lưu hình ảnh", "Save images"), onoff(a.cfg[4] == 1)),
-                ("\u{E74D}", t("Xoá lịch sử (giữ ghim)", "Clear (keep pinned)"), ""),
-                ("\u{E7BA}", t("Xoá tất cả", "Clear all"), ""),
-            ];
-            for (i, (glyph, label, value)) in set.iter().enumerate() {
-                let y = 46 + i as i32 * 50;
-                let fill = if i == a.hover || (a.keys && i == a.sel) { hi } else { card };
-                round(dc, rc(10, y, 390, y + 44), fill, fill, s(10));
-                text(dc, icon, glyph, rc(20, y, 50, y + 44), acc, ONE);
-                text(dc, main, label, rc(56, y, 290, y + 44), fg, ONE);
-                text(dc, main, value, rc(270, y, 378, y + 44), sub, ONE | DT_RIGHT);
-            }
-        }
-        for (slot, (row, &i)) in view.iter().enumerate().skip(a.top).take(if a.tab == 3 || a.tab == 6 { 0 } else { ROWS }).enumerate() {
-            let y = 122 + slot as i32 * 84;
+    } else {
+        for (row, &i) in view.iter().enumerate().skip((off / 84) as usize).take(6) {
+            let y = 122 + row as i32 * 84 - off;
             let x = &a.items[i];
             let chosen = a.keys && row == a.sel;
             let on = chosen || row == a.hover;
-            let fill = if on { hi } else { card };
-            round(dc, rc(10, y, 390, y + 78), fill, if chosen { acc } else { fill }, s(12));
+            let f = shade(on, card);
+            ui::round(dc, rc(10, y, 390, y + 78), f, if chosen { acc } else { mix(f, fg, 0.06) }, s(14));
             let (kind, meta) = match x.kind {
                 DIB if x.data.len() >= 12 => {
                     let n = |o: usize| i32::from_le_bytes(x.data[o..o + 4].try_into().unwrap()).unsigned_abs();
@@ -411,24 +410,79 @@ unsafe fn paint(h: HWND) {
             text(dc, icon, kind, rc(20, y + 4, 40, y + 26), acc, ONE);
             let meta = if row < 9 { format!("{meta}  ·  Ctrl+{}", row + 1) } else { meta };
             text(dc, small, &meta, rc(42, y + 5, 320, y + 25), sub, ONE);
-            if on || x.pin { text(dc, icon, if x.pin { "\u{E840}" } else { "\u{E718}" }, rc(324, y + 4, 354, y + 28), if x.pin { acc } else { sub }, ONE | DT_CENTER); }
-            if on { text(dc, icon, "\u{E74D}", rc(354, y + 4, 384, y + 28), sub, ONE | DT_CENTER); }
+            for (zone, px, glyph, show) in [(20, 324, if x.pin { "\u{E840}" } else { "\u{E718}" }, on || x.pin), (21, 354, "\u{E74D}", on)] {
+                if !show { continue; }
+                if row == a.hover && a.hot == zone { let h = mix(f, fg, 0.12); ui::round(dc, rc(px + 2, y + 3, px + 28, y + 29), h, h, s(8)); }
+                text(dc, icon, glyph, rc(px, y + 4, px + 30, y + 28), if zone == 20 && x.pin { acc } else { sub }, center);
+            }
             let inner = rc(20, y + 28, 380, y + 72);
             if x.kind == DIB { image(dc, &x.data, inner); }
             else { text(dc, main, x.text.trim_start(), inner, fg, DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL | DT_EXPANDTABS); }
         }
-        if view.is_empty() && a.tab != 3 && a.tab != 6 { text(dc, main, t("Không có mục nào", "Nothing here"), rc(10, 200, 390, 240), sub, ONE | DT_CENTER); }
-    });
-    BitBlt(screen, 0, 0, c.right, c.bottom, dc, 0, 0, SRCCOPY);
-    SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc);
-    EndPaint(h, &ps);
+        if view.is_empty() { text(dc, main, t("Không có mục nào", "Nothing here"), rc(10, 200, 390, 240), sub, center); }
+    }
+    // Che phần danh sách cuộn lấn lên đầu và xuống đáy
+    solid(dc, rc(0, 0, 400, if a.tab == 6 { 44 } else { 120 }), bg);
+    solid(dc, rc(0, 542, 400, 548), bg);
+    DrawIconEx(dc, s(12), s(12), a.icon as HICON, s(24), s(24), 0, null_mut(), DI_NORMAL);
+    text(dc, main, if a.tab == 6 { t("Cài đặt", "Settings") } else if a.paused { t("Đang tạm dừng", "Paused") } else { "ClipX" }, rc(44, 8, 300, 40), fg, ONE);
+    for (zone, x, glyph) in [(1, 328, "\u{E74D}"), (2, 360, "\u{E713}")] {
+        if a.hot == zone { let h = shade(true, bg); ui::round(dc, rc(x, 9, x + 30, 39), h, h, s(10)); }
+        text(dc, icon, glyph, rc(x, 8, x + 30, 40), if zone == 2 && a.tab == 6 { acc } else { sub }, center);
+    }
+    if a.tab != 6 {
+        ui::round(dc, rc(10, 44, 390, 80), card, if a.query.is_empty() { hi } else { acc }, s(12));
+        text(dc, icon, "\u{E721}", rc(18, 44, 40, 80), sub, ONE);
+        let q = String::from_utf16_lossy(&a.query);
+        let caret = if a.blink { "|" } else { "" };
+        if q.is_empty() { text(dc, main, caret, rc(44, 44, 50, 80), fg, ONE); text(dc, main, t("Gõ để tìm…", "Type to search…"), rc(50, 44, 380, 80), sub, ONE); }
+        else { text(dc, main, &format!("{q}{caret}"), rc(46, 44, 380, 80), fg, ONE); }
+        let x = a.tabx as i32 + 10;
+        if a.hot >= 10 && a.hot < 16 { let hx = 10 + (a.hot - 10) as i32 * 63; let h = mix(bg, hi, glow * 0.6); ui::round(dc, rc(hx + 4, 86, hx + 59, 114), h, h, s(12)); }
+        ui::round(dc, rc(x + 4, 86, x + 59, 114), hi, hi, s(12));
+        ui::round(dc, rc(x + 22, 113, x + 41, 117), acc, acc, s(4));
+        for (i, glyph) in ["\u{E8FD}", "\u{E718}", "\u{E8D2}", "\u{E76E}", "\u{EB9F}", "\u{E8A5}"].iter().enumerate() {
+            let x = 10 + i as i32 * 63;
+            text(dc, icon, glyph, rc(x, 86, x + 63, 114), if i == a.tab { fg } else { sub }, center);
+        }
+        let (total, rows) = a.page();
+        if total > rows {
+            let len = (414 * rows / total).max(24) as i32;
+            let h = if a.tab == 3 { 46 } else { 84 };
+            let y = 122 + ((414 - len) * off / ((total - rows) as i32 * h)).clamp(0, 414 - len);
+            ui::round(dc, rc(393, y, 398, y + len), sub, sub, s(5));
+        }
+        if a.fab > 1.0 {
+            let k = a.fab / 100.0;
+            let y = 492 + ((1.0 - k) * 16.0) as i32;
+            let f = mix(bg, if a.hot == 3 { mix(acc, 0xffffff, 0.25) } else { acc }, k);
+            ui::round(dc, rc(340, y, 382, y + 42), f, f, s(42));
+            text(dc, icon, "\u{E74A}", rc(340, y, 382, y + 42), mix(f, bg, k), center);
+        }
+    }
+}
+// Vùng bấm đang trỏ vào: 1 xoá, 2 cài đặt, 3 lên đầu, 1x tab, 20 ghim, 21 xoá mục
+fn zone(a: &App, x: i32, y: i32, i: usize) -> u8 {
+    if y < 42 { return if x >= 360 { 2 } else if x >= 328 { 1 } else { 0 }; }
+    if a.tab == 6 { return 0; }
+    if (86..118).contains(&y) { return 10 + ((x - 10) / 63).clamp(0, 5) as u8; }
+    if a.fab > 50.0 && (340..382).contains(&x) && (492..534).contains(&y) { return 3; }
+    if a.tab == 3 || i == NONE || y - (122 + (i as i32 - a.top as i32) * 84) >= 30 { return 0; }
+    match x { 324..=353 => 20, 354..=383 => 21, _ => 0 }
+}
+// Một khung hình animation, trả về true nếu có gì thay đổi
+fn tick(a: &mut App) -> bool {
+    let ease = |v: &mut f32, to: f32| { if *v == to { return false; } *v += (to - *v) * 0.35; if (to - *v).abs() < 0.8 { *v = to; } true };
+    let h = if a.tab == 3 { 46 } else { 84 };
+    let fab = if a.top >= 2 && a.tab != 6 { 100.0 } else { 0.0 };
+    ease(&mut a.scroll, (a.top * h) as f32) | ease(&mut a.tabx, (a.tab.min(5) * 63) as f32) | ease(&mut a.glow, 100.0) | ease(&mut a.fab, fab)
 }
 // Toạ độ chuột (logic 96 DPI) và mục đang trỏ vào
 fn hit(a: &App, l: LPARAM) -> (i32, i32, usize) {
     let (x, y) = ((l as i16 as i32) * 96 / a.scale, ((l >> 16) as i16 as i32) * 96 / a.scale);
     let i = match a.tab {
         6 if y >= 46 && x >= 10 => { let i = ((y - 46) / 50) as usize; if i < 8 { i } else { NONE } }
-        3 if y >= 122 && (12..388).contains(&x) => { let i = (a.top + ((y - 122) / 46) as usize) * 8 + ((x - 12) / 47) as usize; if i < EMOJI.split_whitespace().count() { i } else { NONE } }
+        3 if y >= 122 && (12..388).contains(&x) => { let i = (a.top + ((y - 122) / 46) as usize) * 8 + ((x - 12) / 47) as usize; if i < emojis().len() { i } else { NONE } }
         3 | 6 => NONE,
         _ if y >= 122 && x < 390 => { let i = a.top + ((y - 122) / 84) as usize; if i < a.view().len() { i } else { NONE } }
         _ => NONE,
@@ -448,12 +502,23 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         TOGGLE => toggle(h),
         WM_PAINT => paint(h),
         WM_ACTIVATE if w & 0xffff == 0 => { if !APP.with_borrow(|a| a.modal) { ShowWindow(h, SW_HIDE); } }
-        WM_TIMER => if IsWindowVisible(h) != 0 { edit(h, |a| a.blink = !a.blink) },
+        WM_TIMER => {
+            if IsWindowVisible(h) == 0 { if w == 2 { KillTimer(h, 2); } return 0; }
+            if w == 1 { edit(h, |a| a.blink = !a.blink); return 0; }
+            let (dirty, mv) = APP.with_borrow_mut(|a| {
+                let mv = (a.slide > 0).then(|| { a.slide = a.slide * 2 / 3; (a.pos.0, a.pos.1 + a.slide) });
+                (tick(a), mv)
+            });
+            if let Some((x, y)) = mv { SetWindowPos(h, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+            if dirty { InvalidateRect(h, null(), 0); }
+        }
+        0x02A3 => edit(h, |a| { a.hover = NONE; a.hot = 0; }),
         WM_SETCURSOR => {
             let mut c = POINT { x: 0, y: 0 };
             GetCursorPos(&mut c); ScreenToClient(h, &mut c);
             let search = APP.with_borrow(|a| a.tab != 6 && c.x >= a.s(10) && c.x < a.s(390) && c.y >= a.s(44) && c.y < a.s(80));
-            SetCursor(LoadCursorW(null_mut(), if search { IDC_IBEAM } else { IDC_ARROW }));
+            let hand = APP.with_borrow(|a| a.hot != 0 || a.hover != NONE);
+            SetCursor(LoadCursorW(null_mut(), if search { IDC_IBEAM } else if hand { IDC_HAND } else { IDC_ARROW }));
             return 1;
         }
         WM_CLIPBOARDUPDATE => if !APP.with_borrow(|a| a.paused) { if let Some((k, d)) = read(h) { edit(h, |a| if k != DIB || a.cfg[4] == 1 { a.add(k, d); a.save(); }) } },
@@ -484,24 +549,30 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         },
         WM_MOUSEWHEEL => { let up = (w >> 16) as i16 > 0; edit(h, |a| { a.top = if up { a.top.saturating_sub(1) } else { a.top + 1 }; a.hover = NONE; a.keys = false; }) }
         WM_MOUSEMOVE => if APP.with_borrow(|a| a.drag) { edit(h, |a| drag(a, l)) }
-            else if let Some(i) = APP.with_borrow(|a| Some(hit(a, l).2).filter(|&i| i != a.hover)) { edit(h, |a| { a.hover = i; a.keys = false; }) },
+            else {
+                let mut e = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                TrackMouseEvent(&mut e);
+                let (i, z) = APP.with_borrow(|a| { let (x, y, i) = hit(a, l); (i, zone(a, x, y, i)) });
+                if APP.with_borrow(|a| i != a.hover || z != a.hot) { edit(h, |a| { a.hover = i; a.hot = z; a.glow = 0.0; a.keys = false; }) }
+            },
         WM_LBUTTONDOWN => if APP.with_borrow(|a| { let (x, y, _) = hit(a, l); a.tab != 6 && x >= 390 && y >= 122 }) { SetCapture(h); edit(h, |a| { a.drag = true; drag(a, l) }) },
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
             if APP.with_borrow(|a| a.drag) { ReleaseCapture(); edit(h, |a| a.drag = false); return 0; }
             let (x, y, i) = APP.with_borrow(|a| hit(a, l));
-            if y < 42 && x >= 360 { edit(h, |a| a.set_tab(if a.tab == 6 { 0 } else { 6 })) }
+            if APP.with_borrow(|a| zone(a, x, y, i) == 3) { edit(h, |a| { a.top = 0; a.sel = 0; a.hover = NONE; }) }
+            else if y < 42 && x >= 360 { edit(h, |a| a.set_tab(if a.tab == 6 { 0 } else { 6 })) }
             else if y < 42 && x >= 328 { clear_menu(h) }
             else if tab() != 6 && (86..118).contains(&y) { edit(h, |a| a.set_tab(((x - 10) / 63).clamp(0, 5) as usize)) }
             else if i != NONE {
                 match tab() {
                     6 => setting(h, i),
-                    3 => if let Some(e) = EMOJI.split_whitespace().nth(i) {
+                    3 => if let Some(e) = emojis().get(i) {
                         let x = item(TEXT, false, wide(e).iter().flat_map(|c| c.to_le_bytes()).collect());
                         let (prev, paste) = APP.with_borrow(|a| (a.prev, a.cfg[3] == 1));
                         send(h, &x, prev, if paste { 0 } else { b'C' });
                     },
                     _ => {
-                        let top = (y - 122) % 84 < 30;
+                        let top = APP.with_borrow(|a| y - (122 + (i as i32 - a.top as i32) * 84) < 30);
                         edit(h, |a| a.sel = i);
                         if m == WM_RBUTTONUP || (top && (324..354).contains(&x)) { edit(h, pin) }
                         else if m == WM_MBUTTONUP || (top && x >= 354) { edit(h, remove) }
@@ -522,7 +593,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     0
 }
 fn main() {
+    std::panic::set_hook(Box::new(|i| log(i.to_string())));
     unsafe {
+        AddVectoredExceptionHandler(1, Some(on_fault));
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let class = wide("ClipXWindow");
         if !FindWindowW(class.as_ptr(), null()).is_null() { return; }
