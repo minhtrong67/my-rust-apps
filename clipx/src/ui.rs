@@ -9,21 +9,11 @@ thread_local!(static GFX: Option<Gfx> = unsafe { create().ok() });
 unsafe fn create() -> windows::core::Result<Gfx> {
     let f: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
     let rt = f.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
-        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
         dpiX: 96.0, dpiY: 96.0, ..Default::default() })?;
     Ok((rt, DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?))
 }
-unsafe fn draw(dc: HDC, f: impl FnOnce(&Gfx)) {
-    let mut c: RECT = std::mem::zeroed();
-    GetClipBox(dc, &mut c);
-    GFX.with(|g| if let Some(g) = g {
-        if g.0.BindDC(WHDC(dc as _), &WRECT { left: 0, top: 0, right: c.right, bottom: c.bottom }).is_ok() {
-            g.0.BeginDraw(); f(g); let _ = g.0.EndDraw(None, None);
-        }
-    });
-}
 fn color(c: u32) -> D2D1_COLOR_F { let p = |s: u32| ((c >> s) & 255) as f32 / 255.0; D2D1_COLOR_F { r: p(0), g: p(8), b: p(16), a: 1.0 } }
-fn rectf(r: RECT) -> D2D_RECT_F { D2D_RECT_F { left: r.left as f32 + 0.5, top: r.top as f32 + 0.5, right: r.right as f32 - 0.5, bottom: r.bottom as f32 - 0.5 } }
 // Ô bo góc khử răng cưa bằng GDI+, vẽ đè lên nội dung sẵn có
 pub unsafe fn round(dc: HDC, r: RECT, fill: u32, border: u32, diameter: i32) {
     static START: std::sync::Once = std::sync::Once::new();
@@ -51,22 +41,48 @@ pub unsafe fn round(dc: HDC, r: RECT, fill: u32, border: u32, diameter: i32) {
     GdipDrawPath(g, pen, path);
     GdipDeletePen(pen); GdipDeleteBrush(brush as _); GdipDeletePath(path); GdipDeleteGraphics(g);
 }
-// Vẽ cả nền của lưới emoji, nên phải gọi trước mọi thứ khác trong khung hình
-pub unsafe fn emojis(dc: HDC, size: f32, bg: u32, hover: Option<(RECT, u32)>, list: &[(&str, RECT)]) {
-    draw(dc, |g| {
-        g.0.Clear(Some(&color(bg)));
-        if let Some((r, c)) = hover {
-            if let Ok(b) = g.0.CreateSolidColorBrush(&color(c), None) { g.0.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rectf(r), radiusX: size / 4.0, radiusY: size / 4.0 }, &b); }
-        }
-        let Ok(fmt) = g.1.CreateTextFormat(w!("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us")) else { return };
+// Mỗi emoji chỉ vẽ bằng Direct2D một lần, sau đó chép lại từ bộ nhớ đệm
+thread_local!(static TILES: RefCell<std::collections::HashMap<(&'static str, i32), isize>> = Default::default());
+unsafe fn render(e: &str, w: i32, h: i32, size: f32) -> isize {
+    let mut bi: BITMAPINFO = std::mem::zeroed();
+    bi.bmiHeader = BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..std::mem::zeroed() };
+    let mut bits = null_mut();
+    let dc = CreateCompatibleDC(null_mut());
+    let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    let old = SelectObject(dc, bmp);
+    GFX.with(|g| {
+        let Some((rt, dw)) = g else { return };
+        let Ok(fmt) = dw.CreateTextFormat(w!("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us")) else { return };
         let _ = fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        let Ok(brush) = g.0.CreateSolidColorBrush(&color(0x808080), None) else { return };
-        for (s, r) in list {
-            let t: Vec<u16> = s.encode_utf16().collect();
-            g.0.DrawText(&t, &fmt, &rectf(*r), &brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+        if rt.BindDC(WHDC(dc as _), &WRECT { left: 0, top: 0, right: w, bottom: h }).is_err() { return; }
+        rt.BeginDraw();
+        rt.Clear(None);
+        rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        if let Ok(brush) = rt.CreateSolidColorBrush(&color(0x808080), None) {
+            let t: Vec<u16> = e.encode_utf16().collect();
+            rt.DrawText(&t, &fmt, &D2D_RECT_F { left: 0.0, top: 0.0, right: w as f32, bottom: h as f32 }, &brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
         }
+        let _ = rt.EndDraw(None, None);
     });
+    SelectObject(dc, old); DeleteDC(dc);
+    bmp as isize
+}
+pub unsafe fn emoji(dc: HDC, e: &'static str, r: RECT, size: i32) {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let bmp = TILES.with_borrow_mut(|c| *c.entry((e, w)).or_insert_with(|| render(e, w, h, size as f32)));
+    let mem = CreateCompatibleDC(dc);
+    let old = SelectObject(mem, bmp as _);
+    AlphaBlend(dc, r.left, r.top, w, h, mem, 0, 0, w, h, BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 });
+    SelectObject(mem, old); DeleteDC(mem);
+}
+// Lớp phủ mờ phía sau hộp thoại
+pub unsafe fn dim(dc: HDC, r: RECT) {
+    let (mut g, mut brush) = (null_mut(), null_mut());
+    if GdipCreateFromHDC(dc, &mut g) != 0 { return; }
+    GdipCreateSolidFill(0x9900_0000, &mut brush);
+    GdipFillRectangleI(g, brush as _, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    GdipDeleteBrush(brush as _); GdipDeleteGraphics(g);
 }
 pub unsafe fn buffered(h: HWND, f: impl FnOnce(HDC, RECT)) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
@@ -83,25 +99,26 @@ pub unsafe fn buffered(h: HWND, f: impl FnOnce(HDC, RECT)) {
 }
 
 #[derive(Clone, Default)]
-struct Menu { items: Vec<(usize, String)>, hover: usize, pal: [u32; 6], scale: i32, font: isize }
+struct Menu { items: Vec<(usize, String, String)>, hover: usize, pal: [u32; 6], scale: i32, fonts: [isize; 4] }
 thread_local!(static MENU: RefCell<Menu> = RefCell::new(Menu::default()));
 static PICK: AtomicIsize = AtomicIsize::new(0);
 unsafe fn pick(h: HWND, id: usize) { PICK.store(id as isize, SeqCst); PostMessageW(h, WM_NULL, 0, 0); }
 unsafe extern "system" fn menu_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let menu = MENU.with_borrow(Menu::clone);
     let s = |v: i32| v * menu.scale / 96;
-    let at = ((l >> 16) as i16 as i32 - s(6)).div_euclid(s(36).max(1)) as usize;
+    let at = ((l >> 16) as i16 as i32 - s(6)).div_euclid(s(32).max(1)) as usize;
     let id = menu.items.get(at).map_or(0, |x| x.0);
     match m {
         WM_PAINT => buffered(h, |dc, c| {
             let [bg, _, hi, fg, sub, _] = menu.pal;
             round(dc, c, bg, hi, 0);
             SetBkMode(dc, TRANSPARENT as _);
-            for (i, (id, label)) in menu.items.iter().enumerate() {
-                let r = RECT { left: s(6), top: s(6 + i as i32 * 36), right: c.right - s(6), bottom: s(40 + i as i32 * 36) };
+            for (i, (id, glyph, label)) in menu.items.iter().enumerate() {
+                let r = RECT { left: s(6), top: s(6 + i as i32 * 32), right: c.right - s(6), bottom: s(36 + i as i32 * 32) };
                 if i == menu.hover && *id != 0 { round(dc, r, hi, hi, s(10)); }
-                let t = RECT { left: r.left + s(12), ..r };
-                crate::text(dc, menu.font, label, t, if *id == 0 { sub } else { fg }, DT_SINGLELINE | DT_VCENTER);
+                let t = RECT { left: r.left + s(if *id == 0 { 10 } else { 36 }), ..r };
+                crate::text(dc, menu.fonts[2], glyph, RECT { left: r.left + s(10), ..r }, menu.pal[5], DT_SINGLELINE | DT_VCENTER);
+                crate::text(dc, menu.fonts[if *id == 0 { 1 } else { 0 }], label, t, if *id == 0 { sub } else { fg }, DT_SINGLELINE | DT_VCENTER);
             }
         }),
         WM_MOUSEMOVE => if at != menu.hover { MENU.with_borrow_mut(|x| x.hover = at); InvalidateRect(h, null(), 0); },
@@ -113,13 +130,13 @@ unsafe extern "system" fn menu_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     0
 }
 // Trả về id được chọn, 0 nếu đóng. Mục có id 0 là tiêu đề
-pub unsafe fn popup(owner: HWND, items: &[(usize, &str)], pal: [u32; 6], scale: i32, font: isize) -> usize {
-    MENU.set(Menu { items: items.iter().map(|x| (x.0, x.1.to_string())).collect(), hover: usize::MAX, pal, scale, font });
+pub unsafe fn popup(owner: HWND, items: &[(usize, &str, &str)], pal: [u32; 6], scale: i32, fonts: [isize; 4]) -> usize {
+    MENU.set(Menu { items: items.iter().map(|x| (x.0, x.1.to_string(), x.2.to_string())).collect(), hover: usize::MAX, pal, scale, fonts });
     let class = crate::wide("ClipXMenu");
     let mut wc: WNDCLASSW = std::mem::zeroed();
     wc.lpfnWndProc = Some(menu_proc); wc.lpszClassName = class.as_ptr(); wc.hCursor = LoadCursorW(null_mut(), IDC_HAND); wc.style = CS_DROPSHADOW;
     RegisterClassW(&wc);
-    let (w, h) = (300 * scale / 96, (12 + 36 * items.len() as i32) * scale / 96);
+    let (w, h) = (208 * scale / 96, (12 + 32 * items.len() as i32) * scale / 96);
     let mut p = POINT { x: 0, y: 0 };
     GetCursorPos(&mut p);
     let mut mi: MONITORINFO = std::mem::zeroed();
