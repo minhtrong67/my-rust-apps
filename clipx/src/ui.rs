@@ -5,10 +5,12 @@ use windows::{core::w, Win32::{Foundation::RECT as WRECT, Graphics::{Direct2D::{
 use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*, GdiPlus::*}, UI::{Input::KeyboardAndMouse::VK_ESCAPE, WindowsAndMessaging::*}};
 
 type Gfx = (ID2D1DCRenderTarget, IDWriteFactory);
-thread_local!(static GFX: Option<Gfx> = unsafe { create().ok() });
+thread_local!(static GFX: RefCell<Option<Gfx>> = Default::default());
 unsafe fn create() -> windows::core::Result<Gfx> {
     let f: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+    // Vẽ bằng CPU để không phải nạp driver đồ hoạ (tốn nhiều RAM)
     let rt = f.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+        r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
         pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
         dpiX: 96.0, dpiY: 96.0, ..Default::default() })?;
     Ok((rt, DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?))
@@ -50,7 +52,8 @@ unsafe fn render(e: &str, w: i32, h: i32, size: f32) -> isize {
     let dc = CreateCompatibleDC(null_mut());
     let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
     let old = SelectObject(dc, bmp);
-    GFX.with(|g| {
+    GFX.with_borrow_mut(|g| {
+        if g.is_none() { *g = create().ok(); }
         let Some((rt, dw)) = g else { return };
         let Ok(fmt) = dw.CreateTextFormat(w!("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us")) else { return };
         let _ = fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -75,6 +78,10 @@ pub unsafe fn emoji(dc: HDC, e: &'static str, r: RECT, size: i32) {
     let old = SelectObject(mem, bmp as _);
     AlphaBlend(dc, r.left, r.top, w, h, mem, 0, 0, w, h, BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 });
     SelectObject(mem, old); DeleteDC(mem);
+}
+pub unsafe fn release() {
+    TILES.with_borrow_mut(|c| for (_, b) in c.drain() { DeleteObject(b as _); });
+    GFX.set(None);
 }
 // Lớp phủ mờ phía sau hộp thoại
 pub unsafe fn dim(dc: HDC, r: RECT) {

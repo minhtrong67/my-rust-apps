@@ -1,8 +1,9 @@
 #![windows_subsystem = "windows"]
 mod ui;
+mod images;
 mod views;
 use std::{cell::RefCell, ptr::{null, null_mut}, sync::{Mutex, atomic::{AtomicIsize, Ordering::SeqCst}}};
-use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{DataExchange::*, LibraryLoader::*, Memory::*, Registry::*}, Globalization::*, System::Diagnostics::Debug::*,
+use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{DataExchange::*, LibraryLoader::*, Memory::*, Registry::*}, Globalization::*, System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize}, System::Diagnostics::Debug::*,
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}};
 
 const TEXT: u32 = 13;
@@ -134,12 +135,13 @@ impl App {
         self.top = self.top.clamp(self.sel.saturating_sub(rows - 1), self.sel);
     }
     fn add(&mut self, kind: u32, data: Vec<u8>) {
+        let data = if kind == DIB { images::store(data) } else { data };
         let mut pin = false;
         if let Some(i) = self.items.iter().position(|x| x.kind == kind && x.data == data) { pin = self.items.remove(i).pin; }
         self.items.insert(0, item(kind, pin, data));
         let (mut n, mut img) = (0, 0);
         let max = [200, 1000, 5000, usize::MAX][self.cfg[2] as usize % 4];
-        self.items.retain(|x| { if x.pin { return true; } n += 1; if x.kind == DIB { img += x.data.len(); } n <= max && (x.kind != DIB || img <= MAX_IMG) });
+        self.items.retain(|x| { if x.pin { return true; } n += 1; if x.kind == DIB { img += images::size(&x.data); } n <= max && (x.kind != DIB || img <= MAX_IMG) });
     }
     fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -159,7 +161,9 @@ impl App {
         while p + 6 <= b.len() {
             let n = u32::from_le_bytes(b[p + 2..p + 6].try_into().unwrap()) as usize;
             if p + 6 + n > b.len() { break; }
-            self.items.push(item(b[p] as u32, b[p + 1] != 0, b[p + 6..p + 6 + n].to_vec()));
+            let (kind, mut data) = (b[p] as u32, b[p + 6..p + 6 + n].to_vec());
+            if kind == DIB { data = images::store(data); }
+            self.items.push(item(kind, b[p + 1] != 0, data));
             p += 6 + n;
         }
     }
@@ -200,13 +204,15 @@ unsafe fn read(h: HWND) -> Option<(u32, Vec<u8>)> {
 }
 unsafe fn write(h: HWND, x: &Item) -> bool {
     if !open(h) { return false; }
+    let data = if x.kind == DIB { images::load(&x.data) } else { x.data.clone() };
+    if data.is_empty() { CloseClipboard(); return false; }
     EmptyClipboard();
-    let m = GlobalAlloc(GMEM_MOVEABLE, x.data.len());
+    let m = GlobalAlloc(GMEM_MOVEABLE, data.len());
     let mut ok = false;
     if !m.is_null() {
         let p = GlobalLock(m) as *mut u8;
         if !p.is_null() {
-            std::ptr::copy_nonoverlapping(x.data.as_ptr(), p, x.data.len());
+            std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
             GlobalUnlock(m);
             ok = !SetClipboardData(x.kind, m).is_null();
         }
@@ -253,6 +259,7 @@ unsafe fn toggle(h: HWND) {
         GetWindowRect(h, &mut r);
         a.pos = (r.left, r.top); a.slide = if a.cfg[6] == 1 { a.s(14) } else { 0 }; a.scroll = 0.0; a.tabx = 0.0; a.fab = 0.0; a.hot = 0;
     });
+    SetTimer(h, 1, 500, None);
     SetTimer(h, 2, 15, None);
     InvalidateRect(h, null(), 0);
 }
@@ -331,7 +338,7 @@ unsafe fn clear(h: HWND, all: bool) {
 }
 unsafe fn answer(h: HWND, yes: bool) {
     edit(h, |a| {
-        if yes { let all = a.confirm == 2; a.items.retain(|x| !all && x.pin); a.save(); }
+        if yes { let all = a.confirm == 2; a.items.retain(|x| !all && x.pin); images::sweep(&a.items); a.save(); }
         a.confirm = 0;
     });
 }
@@ -360,7 +367,7 @@ unsafe fn edit(h: HWND, f: impl FnOnce(&mut App)) {
     APP.with_borrow_mut(|a| { f(a); a.clamp(); });
     InvalidateRect(h, null(), 0);
 }
-fn remove(a: &mut App) { if let Some(&i) = a.view().get(a.sel) { a.items.remove(i); a.save(); } }
+fn remove(a: &mut App) { if let Some(&i) = a.view().get(a.sel) { a.items.remove(i); images::sweep(&a.items); a.save(); } }
 fn pin(a: &mut App) { if let Some(&i) = a.view().get(a.sel) { a.items[i].pin ^= true; a.save(); } }
 #[track_caller]
 unsafe fn text(dc: HDC, font: isize, s: &str, mut r: RECT, color: u32, flags: u32) {
@@ -444,7 +451,7 @@ unsafe fn draw(a: &App, dc: HDC, c: RECT) {
                 text(dc, icon, glyph, rc(px, y + 4, px + 30, y + 28), if zone == 20 && x.pin { acc } else { sub }, center);
             }
             let inner = rc(20, y + 28, 380, y + 72);
-            if x.kind == DIB { image(dc, &x.data, inner); }
+            if x.kind == DIB { images::thumbnail(dc, &x.data, inner); }
             else { text(dc, main, x.text.trim_start(), inner, fg, DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL | DT_EXPANDTABS); }
         }
         if view.is_empty() { text(dc, main, t("Không có mục nào", "Nothing here"), rc(10, 200, 390, 240), sub, center); }
@@ -546,7 +553,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         TOGGLE => toggle(h),
         WM_PAINT => paint(h),
         WM_ACTIVATE if w & 0xffff == 0 => { if !APP.with_borrow(|a| a.modal) { ShowWindow(h, SW_HIDE); } }
+        // Cửa sổ vừa ẩn, hoặc vừa nhận dữ liệu mới: 1,5 giây sau thì giải phóng
+        WM_SHOWWINDOW if w == 0 => { SetTimer(h, 3, 1500, None); }
         WM_TIMER => {
+            if w == 3 {
+                KillTimer(h, 3);
+                if IsWindowVisible(h) == 0 { KillTimer(h, 1); KillTimer(h, 2); images::release(); }
+                return 0;
+            }
             if IsWindowVisible(h) == 0 { if w == 2 { KillTimer(h, 2); } return 0; }
             if w == 1 { edit(h, |a| a.blink = !a.blink); return 0; }
             let (dirty, mv) = APP.with_borrow_mut(|a| {
@@ -565,7 +579,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             SetCursor(LoadCursorW(null_mut(), if search { IDC_IBEAM } else if hand { IDC_HAND } else { IDC_ARROW }));
             return 1;
         }
-        WM_CLIPBOARDUPDATE => if !APP.with_borrow(|a| a.paused) { if let Some((k, d)) = read(h) { edit(h, |a| if k != DIB || a.cfg[4] == 1 { a.add(k, d); a.save(); }) } },
+        WM_CLIPBOARDUPDATE => if !APP.with_borrow(|a| a.paused) {
+            if IsWindowVisible(h) == 0 { SetTimer(h, 3, 1500, None); } if let Some((k, d)) = read(h) { edit(h, |a| if k != DIB || a.cfg[4] == 1 { a.add(k, d); a.save(); }) } },
         WM_CHAR => edit(h, |a| {
             if a.confirm != 0 { return; }
             let c = w as u16;
@@ -668,12 +683,14 @@ fn main() {
             a.icon = logo() as isize;
             apply(a);
             a.load();
+            images::sweep(&a.items);
+            a.save();
         });
         let mut n: NOTIFYICONDATAW = std::mem::zeroed();
         n.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         n.hWnd = h; n.uID = 1; n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP; n.uCallbackMessage = TRAY;
         n.hIcon = APP.with_borrow(|a| a.icon) as HICON;
-        SetTimer(h, 1, 500, None);
+        SetTimer(h, 3, 2000, None); // thu gọn RAM sau khi khởi động
         for (d, s) in n.szTip.iter_mut().zip(wide("ClipX (Win+V)")) { *d = s; }
         Shell_NotifyIconW(NIM_ADD, &n);
         AddClipboardFormatListener(h);
