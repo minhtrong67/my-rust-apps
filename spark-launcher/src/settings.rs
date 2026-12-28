@@ -71,6 +71,7 @@ impl Config {
             (s.theme, s.accent, s.hotkey, s.backdrop, s.lang) = (n[15], n[16], n[17], n[22], n[24]);
             (s.max, s.width, s.row, s.opacity, s.radius) = (n[18].clamp(4, 9), n[19].clamp(480, 800), n[20].clamp(48, 68), n[21].clamp(30, 100), n[23].clamp(0, 18));
         }
+        s.on[STARTUP] = win::startup_enabled();
         s
     }
     pub fn save(&self) {

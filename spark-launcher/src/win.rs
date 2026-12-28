@@ -1,5 +1,7 @@
 use std::{os::windows::process::CommandExt, process::Command, ptr::{null, null_mut}, sync::atomic::{AtomicU32, Ordering::SeqCst}, thread};
 use eframe::egui::{self, ColorImage};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use std::sync::{Mutex, atomic::{AtomicBool, Ordering::Relaxed}};
 use windows_sys::Win32::{Foundation::{GetLastError, ERROR_ALREADY_EXISTS}, System::Threading::CreateMutexW, Globalization::GetUserDefaultUILanguage, System::Registry::*};
 use windows_sys::Win32::{System::{ProcessStatus::K32EmptyWorkingSet, Threading::GetCurrentProcess}, UI::HiDpi::GetDpiForWindow, Foundation::{HWND, POINT, RECT, SYSTEMTIME}, Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
@@ -164,6 +166,27 @@ pub fn hotkey(ctx: egui::Context, choice: u32) {
             ctx.request_repaint();
         }
     });
+}
+
+/// Tải icon trên luồng riêng: SHGetFileInfo có thể mất hàng trăm ms
+pub fn icon_worker(ctx: egui::Context) -> (Sender<String>, Receiver<(String, Option<ColorImage>)>) {
+    let (ask, asked) = channel::<String>();
+    let (answer, answers) = channel();
+    thread::spawn(move || {
+        unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32); }
+        for path in asked {
+            let image = icon(&path);
+            if answer.send((path, image)).is_err() { break; }
+            ctx.request_repaint();
+        }
+    });
+    (ask, answers)
+}
+
+/// Đúng theo registry, kể cả khi bộ cài đã bật giúp
+pub fn startup_enabled() -> bool {
+    let (key, name) = (wide(r"Software\Microsoft\Windows\CurrentVersion\Run"), wide("Spark"));
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0 }
 }
 
 pub fn icon(path: &str) -> Option<ColorImage> {

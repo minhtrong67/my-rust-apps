@@ -1,4 +1,6 @@
-use std::{env, fs, os::windows::fs::MetadataExt, path::{Path, PathBuf}, sync::{Arc, RwLock}, thread};
+use std::{env, fs, os::windows::fs::MetadataExt, path::{Path, PathBuf}, sync::{Arc, RwLock}, thread, sync::mpsc::{channel, Receiver, Sender}};
+use eframe::egui;
+use memchr::memmem::Finder;
 
 const APP: u8 = 1;
 const DIR: u8 = 2;
@@ -80,32 +82,71 @@ fn shown<'a>(s: &'a Store, e: &Entry) -> &'a str {
     if e.flags & APP != 0 { name.rsplit_once('.').map_or(name, |x| x.0) } else { name }
 }
 
-pub fn search(s: &Store, q: &str, apps: bool, files: bool, dirs: bool, max: usize) -> Vec<Hit> {
+/// (từ khoá, tìm app, tìm file, chỉ thư mục, số kết quả)
+pub type Query = (String, bool, bool, bool, usize);
+
+/// Luồng tìm kiếm riêng để ô nhập không bao giờ bị khựng; chỉ chạy yêu cầu mới nhất
+pub fn worker(index: Index, ctx: egui::Context) -> (Sender<(u64, Query)>, Receiver<(u64, Vec<Hit>)>) {
+    let (ask, asked) = channel::<(u64, Query)>();
+    let (answer, answers) = channel();
+    thread::spawn(move || {
+        while let Ok(mut request) = asked.recv() {
+            while let Ok(newer) = asked.try_recv() { request = newer; }
+            let (id, query) = request;
+            let hits = search(&index.read().unwrap(), &query);
+            if answer.send((id, hits)).is_err() { break; }
+            ctx.request_repaint();
+        }
+    });
+    (ask, answers)
+}
+
+fn scan(s: &Store, base: usize, part: &[Entry], query: &Query, finder: &Finder) -> Vec<(i32, u32)> {
+    let (q, apps, files, dirs, _) = (query.0.as_str(), query.1, query.2, query.3, query.4);
     let mut low = String::new();
-    let mut hits: Vec<(i32, u32)> = Vec::new();
-    for (n, e) in s.list.iter().enumerate() {
+    let mut hits = Vec::new();
+    for (n, e) in part.iter().enumerate() {
         let app = e.flags & APP != 0;
         if (app && (!apps || dirs)) || (!app && (!files || (dirs && e.flags & DIR == 0))) { continue; }
         let name = shown(s, e);
         low.clear();
         if name.is_ascii() { low.push_str(name); low.make_ascii_lowercase(); }
         else { low.extend(name.chars().flat_map(char::to_lowercase)); }
-        let score = if let Some(i) = low.find(q) {
+        let score = if let Some(i) = finder.find(low.as_bytes()) {
             if i == 0 { if low.len() == q.len() { 1000 } else { 800 } }
-            else if low[..i].ends_with([' ', '-', '_', '.']) { 600 } else { 400 }
+            else if matches!(low.as_bytes()[i - 1], b' ' | b'-' | b'_' | b'.') { 600 } else { 400 }
         } else {
             let mut chars = low.chars();
             if !app || !q.chars().all(|c| chars.any(|k| k == c)) { continue; }
             100
         };
-        hits.push((score + if app { 250 } else { 0 } - low.len().min(90) as i32, n as u32));
+        hits.push((score + if app { 250 } else { 0 } - low.len().min(90) as i32, (base + n) as u32));
     }
-    if hits.len() > 64 { hits.select_nth_unstable_by(63, |a, b| b.0.cmp(&a.0)); hits.truncate(64); }
-    hits.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    best(&mut hits);
+    hits
+}
+
+fn best(hits: &mut Vec<(i32, u32)>) {
+    let order = |a: &(i32, u32), b: &(i32, u32)| b.0.cmp(&a.0).then(a.1.cmp(&b.1));
+    if hits.len() > 64 { hits.select_nth_unstable_by(63, order); hits.truncate(64); }
+    hits.sort_unstable_by(order);
+}
+
+fn search(s: &Store, query: &Query) -> Vec<Hit> {
+    let finder = Finder::new(query.0.as_bytes());
+    let cores = thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    let size = s.list.len() / cores + 1;
+    let mut hits: Vec<(i32, u32)> = thread::scope(|scope| {
+        let jobs: Vec<_> = s.list.chunks(size).enumerate()
+            .map(|(c, part)| { let finder = &finder; scope.spawn(move || scan(s, c * size, part, query, finder)) })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
+    });
+    best(&mut hits);
     let mut seen = std::collections::HashSet::new();
     hits.into_iter().map(|(_, n)| &s.list[n as usize])
         .filter(|e| e.flags & APP == 0 || seen.insert(shown(s, e).to_lowercase()))
-        .take(max)
+        .take(query.4)
         .map(|e| Hit { name: shown(s, e).into(), path: format!("{}\\{}", s.dirs[e.parent as usize].trim_end_matches('\\'), s.name(e)) })
         .collect()
 }

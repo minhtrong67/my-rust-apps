@@ -42,7 +42,11 @@ ${StrLoc}
 !define ESTIMATEDSIZE "{{estimated_size}}"
 
 Name "${PRODUCTNAME}"
-BrandingText "${COPYRIGHT}"
+BrandingText "${PRODUCTNAME} ${VERSION} · minhtrong67"
+ManifestDPIAware true
+ManifestDPIAwareness "PerMonitorV2"
+Var StartupBox
+Var StartupState
 OutFile "${OUTFILE}"
 
 VIProductVersion "${VERSIONWITHBUILD}"
@@ -118,6 +122,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; Installer pages, must be ordered as they appear
 ; 1. Welcome Page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_WELCOMEPAGE_TITLE "$(sparkTitle)"
+!define MUI_WELCOMEPAGE_TITLE_3LINES
+!define MUI_WELCOMEPAGE_TEXT "$(sparkText)"
+!define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 
 ; 2. License Page (if defined)
@@ -138,6 +146,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Var ReinstallPageCheck
 Page custom PageReinstall PageLeaveReinstall
 Function PageReinstall
+  Abort ; luôn cài đè lên bản cũ, không hỏi gỡ
   ; Uninstall previous WiX installation if exists.
   ;
   ; A WiX installer stores the isntallation info in registry
@@ -311,6 +320,26 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 ; 7. Installation page
+Page custom PageOptions PageOptionsLeave
+Function PageOptions
+  Call SkipIfPassive
+  !insertmacro MUI_HEADER_TEXT "$(sparkOptions)" "$(sparkOptionsSub)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateCheckbox} 0 10u 100% 14u "$(sparkStartup)"
+  Pop $StartupBox
+  ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Spark"
+  ${If} $1 != ""
+    ${NSD_Check} $StartupBox
+  ${EndIf}
+  ${NSD_CreateLabel} 0 32u 100% 40u "$(sparkHint)"
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+Function PageOptionsLeave
+  ${NSD_GetState} $StartupBox $StartupState
+FunctionEnd
+
 !insertmacro MUI_PAGE_INSTFILES
 
 ; 8. Finish page
@@ -479,7 +508,17 @@ SectionEnd
 Section Install
   SetOutPath $INSTDIR
 
+  ; Đóng Spark đang chạy để ghi đè được file
+  nsExec::Exec 'taskkill /f /im "${MAINBINARYNAME}.exe"'
+  Pop $0
+  Sleep 600
   !insertmacro CheckIfAppIsRunning
+  ${If} $StartupState == 1
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Spark" '"$INSTDIR\${MAINBINARYNAME}.exe"'
+  ${ElseIf} $StartupState == 0
+  ${AndIf} $StartupBox != ""
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Spark"
+  ${EndIf}
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -677,3 +716,16 @@ Function CreateStartMenuShortcut
   CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   ApplicationID::Set "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "${IDENTIFIER}"
 FunctionEnd
+
+LangString sparkTitle ${LANG_ENGLISH} "Welcome to Spark ${VERSION}"
+LangString sparkText ${LANG_ENGLISH} "A fast native search launcher for Windows.$\r$\n$\r$\n•  Find apps, files and folders instantly$\r$\n•  Open with Alt+Space$\r$\n•  Updates install over the old version and keep your settings"
+LangString sparkOptions ${LANG_ENGLISH} "Options"
+LangString sparkOptionsSub ${LANG_ENGLISH} "Choose how Spark runs."
+LangString sparkStartup ${LANG_ENGLISH} "Start Spark with Windows"
+LangString sparkHint ${LANG_ENGLISH} "Spark waits in the system tray. You can change this later in Settings."
+LangString sparkTitle ${LANG_VIETNAMESE} "Chào mừng đến với Spark ${VERSION}"
+LangString sparkText ${LANG_VIETNAMESE} "Trình tìm kiếm và khởi chạy nhanh cho Windows.$\r$\n$\r$\n•  Tìm ứng dụng, file, thư mục tức thì$\r$\n•  Mở bằng Alt+Space$\r$\n•  Bản cập nhật cài đè lên bản cũ, giữ nguyên cài đặt"
+LangString sparkOptions ${LANG_VIETNAMESE} "Tuỳ chọn"
+LangString sparkOptionsSub ${LANG_VIETNAMESE} "Chọn cách Spark hoạt động."
+LangString sparkStartup ${LANG_VIETNAMESE} "Khởi động Spark cùng Windows"
+LangString sparkHint ${LANG_VIETNAMESE} "Spark nằm ở khay hệ thống. Bạn có thể đổi lại trong Cài đặt."

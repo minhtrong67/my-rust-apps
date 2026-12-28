@@ -4,7 +4,7 @@ mod index;
 mod settings;
 mod win;
 
-use std::{collections::HashMap, fs};
+use std::{collections::HashMap, fs, sync::mpsc::{Receiver, Sender}};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Modifiers, Rect};
 use settings::*;
 
@@ -20,7 +20,10 @@ fn item(title: impl Into<String>, sub: impl Into<String>, glyph: &'static str, a
 struct App {
     cfg: Config, index: index::Index, query: String, items: Vec<Item>, history: Vec<(String, String)>,
     icons: HashMap<String, Option<egui::TextureHandle>>, procs: Option<String>,
-    selected: usize, armed: bool, focused: bool, settings: Option<usize>, frame: u8, size: egui::Vec2, menu: bool, glass: u32, in_settings: bool,
+    selected: usize, armed: bool, focused: bool, settings: Option<usize>, frame: u8, size: egui::Vec2, menu: bool, glass: u32,
+    ask: Sender<(u64, index::Query)>, answers: Receiver<(u64, Vec<index::Hit>)>,
+    want: index::Query, id: u64, found: (u64, Vec<index::Hit>), pending: Option<(bool, bool)>,
+    icon_ask: Sender<String>, icon_answers: Receiver<(String, Option<egui::ColorImage>)>, in_settings: bool,
 }
 
 impl App {
@@ -32,6 +35,8 @@ impl App {
         let max = self.cfg.max as usize;
         if !q.starts_with("kill ") { self.procs = None; }
         if q.is_empty() {
+            self.found.1.clear();
+            self.want = Default::default();
             for (title, path) in self.history.iter().take(if on[RECENT] { 4 } else { 0 }) {
                 let mut it = item(title, path, "R", Action::Open(path.clone()));
                 it.path = Some(path.clone());
@@ -71,9 +76,15 @@ impl App {
             let web = [("g ", "Google", "https://www.google.com/search?q="), ("yt ", "YouTube", "https://www.youtube.com/results?search_query="), ("gh ", "GitHub", "https://github.com/search?q=")]
                 .into_iter().find(|w| on[WEB] && q.starts_with(w.0));
             if web.is_none() {
-                let list = self.index.read().unwrap();
-                for e in index::search(&list, dirs.unwrap_or(&lower).trim(), on[PROGRAM], on[EXPLORER], dirs.is_some(), max) {
-                    let mut it = item(e.name.trim_end_matches(".lnk"), &e.path, "F", Action::Open(e.path.clone()));
+                let want = (dirs.unwrap_or(&lower).trim().to_string(), on[PROGRAM], on[EXPLORER], dirs.is_some(), max);
+                if self.want != want {
+                    self.want = want.clone();
+                    self.id += 1;
+                    let _ = self.ask.send((self.id, want));
+                }
+                // Giữ kết quả cũ cho tới khi có kết quả mới để danh sách không nhấp nháy
+                for e in &self.found.1 {
+                    let mut it = item(e.name.as_str(), &e.path, "F", Action::Open(e.path.clone()));
                     it.path = Some(e.path.clone());
                     self.items.push(it);
                 }
@@ -92,7 +103,7 @@ impl App {
         self.query.clear();
         self.settings = None;
         (self.menu, self.size) = (false, egui::Vec2::ZERO);
-        if self.icons.len() > 48 { self.icons.clear(); }
+        if self.icons.len() > 200 { self.icons.clear(); }
         self.refresh();
         win::set_visible(false);
     }
@@ -162,7 +173,7 @@ impl App {
                 .hint_text(tr("Nhập để tìm kiếm", "Type to search")).font(FontId::proportional(24.0)).text_color(t.text).desired_width(f32::INFINITY));
             input.request_focus();
             ui.advance_cursor_after_rect(head);
-            if input.changed() { self.refresh(); }
+            if input.changed() { self.pending = None; self.refresh(); }
             if self.cfg.on[CLOCK] {
                 let now = win::now();
                 ui.painter().text(head.right_center() - vec2(58.0, 0.0), Align2::RIGHT_CENTER, format!("{:02}:{:02}", now.wHour, now.wMinute), FontId::proportional(22.0), t.dim);
@@ -183,11 +194,13 @@ impl App {
                     p.rect_filled(Rect::from_min_size(r.min + vec2(8.0, 14.0), vec2(3.0, row - 28.0)), 2.0, t.accent);
                 }
                 let slot = Rect::from_center_size(pos2(r.left() + 38.0, r.center().y), vec2(32.0, 32.0));
-                let tex = match &it.path {
-                    Some(path) => self.icons.entry(path.clone())
-                        .or_insert_with(|| win::icon(path).map(|img| ctx.load_texture(path.as_str(), img, Default::default()))).as_ref(),
-                    None => None,
-                };
+                let tex = it.path.as_ref().and_then(|path| {
+                    if !self.icons.contains_key(path) {
+                        self.icons.insert(path.clone(), None);
+                        let _ = self.icon_ask.send(path.clone());
+                    }
+                    self.icons.get(path).and_then(Option::as_ref)
+                });
                 if let Some(tex) = tex {
                     p.image(tex.id(), slot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 } else {
@@ -203,7 +216,11 @@ impl App {
                 }
                 if resp.clicked() { (self.selected, clicked) = (n, true); }
             }
-            if enter || admin || folder || clicked { self.activate(ctx, admin, folder); }
+            if clicked { self.activate(ctx, admin, folder); }
+            else if enter || admin || folder {
+                // Enter trước khi có kết quả: đợi rồi mới mở, tránh mở nhầm kết quả cũ
+                if self.found.0 == self.id { self.activate(ctx, admin, folder); } else { self.pending = Some((admin, folder)); }
+            }
         });
     }
 
@@ -251,6 +268,16 @@ impl eframe::App for App {
             self.frame += 1;
             if self.frame == 3 { win::load_position(); win::set_visible(!self.cfg.on[HIDE_START]); }
             ctx.request_repaint();
+        }
+        while let Ok((path, image)) = self.icon_answers.try_recv() {
+            let texture = image.map(|img| ctx.load_texture(path.as_str(), img, Default::default()));
+            self.icons.insert(path, texture);
+        }
+        while let Ok(answer) = self.answers.try_recv() {
+            if answer.0 != self.id { continue; }
+            self.found = answer;
+            self.refresh();
+            if let Some((admin, folder)) = self.pending.take() { self.activate(ctx, admin, folder); }
         }
         match win::REQUEST.swap(0, std::sync::atomic::Ordering::SeqCst) {
             1 => (self.settings, self.menu, self.size) = (None, false, egui::Vec2::ZERO),
@@ -322,8 +349,12 @@ fn main() -> eframe::Result {
         cc.egui_ctx.set_fonts(fonts);
         let history = fs::read_to_string(dir().join("history.txt")).unwrap_or_default().lines()
             .filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let index = index::Index::default();
+        let (ask, answers) = index::worker(index.clone(), cc.egui_ctx.clone());
+        let (icon_ask, icon_answers) = win::icon_worker(cc.egui_ctx.clone());
         let mut app = App {
-            cfg: Config::load(), index: Default::default(), query: String::new(), items: Vec::new(), history,
+            ask, answers, icon_ask, icon_answers, want: Default::default(), id: 0, found: (0, Vec::new()), pending: None,
+            cfg: Config::load(), index, query: String::new(), items: Vec::new(), history,
             icons: HashMap::new(), procs: None, selected: 0, armed: false, focused: false, settings: None, frame: 0, size: egui::Vec2::ZERO, menu: false, glass: 0, in_settings: false,
         };
         app.cfg.apply();
