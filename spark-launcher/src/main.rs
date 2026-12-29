@@ -266,7 +266,7 @@ impl eframe::App for App {
         }
         if self.frame < 3 {
             self.frame += 1;
-            if self.frame == 3 { win::load_position(); win::set_visible(!self.cfg.on[HIDE_START]); }
+            if self.frame == 3 { win::load_position(); win::set_visible(!self.cfg.on[HIDE_START]); win::cloak(false); }
             ctx.request_repaint();
         }
         while let Ok((path, image)) = self.icon_answers.try_recv() {
@@ -358,6 +358,8 @@ fn main() -> eframe::Result {
             icons: HashMap::new(), procs: None, selected: 0, armed: false, focused: false, settings: None, frame: 0, size: egui::Vec2::ZERO, menu: false, glass: 0, in_settings: false,
         };
         app.cfg.apply();
+        // Che trước khi eframe kịp hiện cửa sổ, để khởi động ngầm không chớp
+        if app.cfg.on[HIDE_START] { win::cloak(true); }
         app.refresh();
         index::rebuild(app.index.clone());
         win::hotkey(cc.egui_ctx.clone(), app.cfg.hotkey);

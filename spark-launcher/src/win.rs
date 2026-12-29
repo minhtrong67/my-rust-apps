@@ -55,18 +55,28 @@ pub fn set_visible(show: bool) {
     unsafe {
         let h = window();
         if h.is_null() { return; }
-        // Bo góc, bỏ viền của Windows 11
-        for (attr, value) in [(33u32, 2u32), (34, 0xFFFF_FFFE)] {
+        // Tắt hiệu ứng ẩn/hiện, bo góc, bỏ viền
+        for (attr, value) in [(3u32, 1u32), (33, 2), (34, 0xFFFF_FFFE)] {
             DwmSetWindowAttribute(h, attr, (&value as *const u32).cast(), 4);
         }
-        if !show { ShowWindow(h, SW_HIDE); }
-        restore();
-        if show { ShowWindow(h, SW_SHOW); SetForegroundWindow(h); }
-        else {
+        if show {
+            // Chỉ dời về chỗ cũ ngay trước khi hiện, không dời lúc đang ẩn đi
+            restore();
+            cloak(false);
+            ShowWindow(h, SW_SHOW);
+            SetForegroundWindow(h);
+        } else {
+            ShowWindow(h, SW_HIDE);
             store_position();
             K32EmptyWorkingSet(GetCurrentProcess());
         }
     }
+}
+
+/// Che cửa sổ ở mức DWM: eframe tự bật hiện sau khung đầu nhưng vẫn không nhìn thấy
+pub fn cloak(on: bool) {
+    let value = on as u32;
+    unsafe { DwmSetWindowAttribute(window(), 13, (&value as *const u32).cast(), 4); }
 }
 
 pub static WIDTH: AtomicU32 = AtomicU32::new(620);
@@ -88,7 +98,9 @@ pub fn restore() {
 }
 fn store_position() {
     if CENTERED.load(Relaxed) { return; }
-    let (x, y) = position();
+    // Đang ở khay hoặc cài đặt thì lưu chỗ của ô tìm kiếm, không phải chỗ hiện tại
+    let saved = *SAVED.lock().unwrap();
+    let (x, y) = saved.unwrap_or_else(position);
     let _ = std::fs::write(crate::settings::dir().join("position.txt"), format!("{x} {y}"));
 }
 /// Khôi phục vị trí đã kéo tới ở lần chạy trước
