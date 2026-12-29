@@ -1,6 +1,7 @@
 <p align="center"><img src="assets/logo.ico" width="96" alt="Spark"></p>
 <h1 align="center">Spark</h1>
 <p align="center">A fast native search launcher for Windows, written in pure Rust (egui). No webview, no Electron.<br>Open source under the MIT license.</p>
+<p align="center"><a href="https://profound-melba-b00bfe.netlify.app"><b>Website</b></a> · <a href="https://github.com/minhtrong67/my-rust-apps/releases"><b>Download</b></a></p>
 
 > **Note:** Releases are built locally and are **not code-signed**, so Windows SmartScreen will warn you. [Verify the checksum](#verify-your-download) or [build from source](#build-from-source).
 
