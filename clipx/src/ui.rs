@@ -71,17 +71,27 @@ unsafe fn render(e: &str, w: i32, h: i32, size: f32) -> isize {
     SelectObject(dc, old); DeleteDC(dc);
     bmp as isize
 }
-pub unsafe fn emoji(dc: HDC, e: &'static str, r: RECT, size: i32) {
+// Còn ô emoji chưa vẽ kịp thì cần thêm một khung hình
+pub static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// Ô mới chỉ được vẽ trong hạn `until` để giao diện không bị đứng
+pub unsafe fn emoji(dc: HDC, e: &'static str, r: RECT, size: i32, until: std::time::Instant) {
     let (w, h) = (r.right - r.left, r.bottom - r.top);
-    let bmp = TILES.with_borrow_mut(|c| *c.entry((e, w)).or_insert_with(|| render(e, w, h, size as f32)));
+    let bmp = TILES.with_borrow_mut(|c| {
+        if let Some(&b) = c.get(&(e, w)) { return Some(b); }
+        if std::time::Instant::now() > until { PENDING.store(true, SeqCst); return None; }
+        let b = render(e, w, h, size as f32);
+        c.insert((e, w), b);
+        Some(b)
+    });
+    let Some(bmp) = bmp else { return };
     let mem = CreateCompatibleDC(dc);
     let old = SelectObject(mem, bmp as _);
     AlphaBlend(dc, r.left, r.top, w, h, mem, 0, 0, w, h, BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 });
     SelectObject(mem, old); DeleteDC(mem);
 }
 pub unsafe fn release() {
-    TILES.with_borrow_mut(|c| for (_, b) in c.drain() { DeleteObject(b as _); });
-    GFX.set(None);
+    // Giữ lại Direct2D và ô đã vẽ để mở lại tab emoji không bị khựng
+    TILES.with_borrow_mut(|c| if c.len() > 600 { for (_, b) in c.drain() { DeleteObject(b as _); } });
 }
 // Lớp phủ mờ phía sau hộp thoại
 pub unsafe fn dim(dc: HDC, r: RECT) {

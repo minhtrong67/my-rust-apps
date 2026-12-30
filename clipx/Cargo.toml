@@ -3,19 +3,28 @@ name = "clipx"
 version = "0.1.0"
 edition = "2021"
 description = "Trình quản lý clipboard nhanh, nhẹ cho Windows"
-authors = ["gnort67"]
+authors = ["minhtrong67"]
+license = "MIT"
+repository = "https://github.com/minhtrong67/my-rust-apps"
 
 # Đóng gói bộ cài: cargo packager --release -p clipx
 [package.metadata.packager]
 product-name = "ClipX"
-identifier = "com.gnort67.clipx"
-publisher = "gnort67"
+identifier = "com.minhtrong67.clipx"
+publisher = "minhtrong67"
 formats = ["nsis"]
+license-file = "LICENSE"
+copyright = "Copyright (c) 2026 minhtrong67"
+homepage = "https://github.com/minhtrong67/my-rust-apps"
 icons = ["icons/icon.ico"]
 
 [package.metadata.packager.nsis]
 installer-icon = "icons/icon.ico"
 installer-mode = "currentUser"
+header-image = "installer/header.bmp"
+sidebar-image = "installer/sidebar.bmp"
+languages = ["English"]
+compression = "lzma"
 
 [build-dependencies]
 winresource = "0.1"
