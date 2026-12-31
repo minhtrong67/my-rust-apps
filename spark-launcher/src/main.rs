@@ -37,7 +37,8 @@ impl App {
         if q.is_empty() {
             self.found.1.clear();
             self.want = Default::default();
-            for (title, path) in self.history.iter().take(if on[RECENT] { 4 } else { 0 }) {
+            let alive = |p: &str| p.starts_with("http") || p.starts_with("shell:") || std::path::Path::new(p).exists();
+            for (title, path) in self.history.iter().filter(|h| alive(&h.1)).take(if on[RECENT] { 4 } else { 0 }) {
                 let mut it = item(title, path, "R", Action::Open(path.clone()));
                 it.path = Some(path.clone());
                 self.items.push(it);
@@ -123,7 +124,7 @@ impl App {
         let recent = match &it.action { Action::Open(p) => Some((it.title.clone(), p.clone())), _ => None };
         match &it.action {
             Action::Settings => { self.settings = Some(0); return; }
-            Action::Open(p) if folder && it.path.is_some() => win::run("explorer", &format!("/select,\"{p}\""), false),
+            Action::Open(p) if folder && it.path.is_some() && !p.starts_with("shell:") => win::run("explorer", &format!("/select,\"{p}\""), false),
             Action::Open(p) => win::run(p, "", admin),
             Action::Run(f, a) => win::run(f, a, admin),
             Action::Copy(s) => ctx.output_mut(|o| o.copied_text = s.clone()),
@@ -362,6 +363,7 @@ fn main() -> eframe::Result {
         if app.cfg.on[HIDE_START] { win::cloak(true); }
         app.refresh();
         index::rebuild(app.index.clone());
+        index::watch(app.index.clone());
         win::hotkey(cc.egui_ctx.clone(), app.cfg.hotkey);
         Ok(Box::new(app))
     }));

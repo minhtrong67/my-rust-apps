@@ -1,9 +1,11 @@
-use std::{env, fs, os::windows::fs::MetadataExt, path::{Path, PathBuf}, sync::{Arc, RwLock}, thread, sync::mpsc::{channel, Receiver, Sender}};
+use std::{env, fs, os::windows::fs::MetadataExt, path::{Path, PathBuf}, sync::{Arc, RwLock}, thread, sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender}, time::{Duration, Instant}};
+use notify::{event::{ModifyKind, RenameMode}, EventKind, RecursiveMode, Watcher};
 use eframe::egui;
 use memchr::memmem::Finder;
 
 const APP: u8 = 1;
 const DIR: u8 = 2;
+const STORE: u8 = 4; // ứng dụng Microsoft Store: thư mục chính là lệnh mở
 const LIMIT: usize = 800_000;
 const SKIP: &[&str] = &["windows", "windows.old", "program files", "program files (x86)", "programdata", "appdata",
     "system volume information", "recovery", "perflogs", "msocache", "node_modules", "target", "dist", "build",
@@ -52,14 +54,13 @@ fn skip(e: &fs::DirEntry, name: &str, is_dir: bool) -> bool {
 
 pub fn rebuild(index: Index) {
     thread::spawn(move || {
-        let mut apps = Store::default();
-        for var in ["APPDATA", "ProgramData"] {
-            let root = PathBuf::from(env::var_os(var).unwrap_or_default());
-            apps.walk(&root.join(r"Microsoft\Windows\Start Menu\Programs"), true, 6);
-        }
-        *index.write().unwrap() = apps;
+        *index.write().unwrap() = apps();
         for drive in [r"C:\", r"D:\"] {
             let Ok(top) = fs::read_dir(drive) else { continue };
+            // File và thư mục nằm ngay ở gốc ổ đĩa
+            let mut root = Store::default();
+            root.walk(Path::new(drive), false, 0);
+            index.write().unwrap().merge(root);
             for e in top.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
@@ -79,7 +80,96 @@ pub fn rebuild(index: Index) {
 // Ứng dụng hiện và so khớp theo tên không có đuôi .lnk/.url
 fn shown<'a>(s: &'a Store, e: &Entry) -> &'a str {
     let name = s.name(e);
-    if e.flags & APP != 0 { name.rsplit_once('.').map_or(name, |x| x.0) } else { name }
+    if e.flags & (APP | STORE) == APP { name.rsplit_once('.').map_or(name, |x| x.0) } else { name }
+}
+
+fn start_menus() -> [PathBuf; 2] {
+    ["APPDATA", "ProgramData"].map(|v| PathBuf::from(env::var_os(v).unwrap_or_default()).join(r"Microsoft\Windows\Start Menu\Programs"))
+}
+
+fn apps() -> Store {
+    let mut s = Store::default();
+    for menu in start_menus() { s.walk(&menu, true, 6); }
+    // App cài từ Microsoft Store không có shortcut trong Start Menu
+    let script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ForEach-Object { $_.Name + [char]9 + $_.AppID }";
+    for line in crate::win::quiet("powershell", &["-NoProfile", "-Command", script]).lines() {
+        let Some((name, id)) = line.split_once('\t') else { continue };
+        if !id.contains('!') { continue; }
+        s.list.push(Entry { off: s.text.len() as u32, parent: s.dirs.len() as u32, len: name.len() as u16, flags: APP | STORE });
+        s.text.push_str(name);
+        s.dirs.push(format!("shell:AppsFolder\\{}", id.trim()).into());
+    }
+    s
+}
+
+fn refresh_apps(index: &Index) {
+    let fresh = apps();
+    let mut s = index.write().unwrap();
+    s.list.retain(|e| e.flags & APP == 0);
+    s.merge(fresh);
+}
+
+fn ignored(path: &Path) -> bool {
+    path.components().any(|c| {
+        let name = c.as_os_str().to_string_lossy();
+        name.starts_with(['.', '$']) || SKIP.iter().any(|s| name.eq_ignore_ascii_case(s))
+    })
+}
+
+/// Theo dõi ổ đĩa để file, app mới hiện ngay mà không cần quét lại
+pub fn watch(index: Index) {
+    thread::spawn(move || {
+        let (tx, rx) = channel();
+        let Ok(mut watcher) = notify::recommended_watcher(move |e| { let _ = tx.send(e); }) else { return };
+        let menus = start_menus();
+        let var = |v: &str| PathBuf::from(env::var_os(v).unwrap_or_default());
+        let (home, packages) = (var("USERPROFILE"), var("LOCALAPPDATA").join("Packages"));
+        for menu in &menus { let _ = watcher.watch(menu, RecursiveMode::Recursive); }
+        let _ = watcher.watch(&packages, RecursiveMode::NonRecursive);
+        // Tránh AppData và thư mục Windows vì thay đổi liên tục
+        for base in [PathBuf::from(r"C:\"), home, PathBuf::from(r"D:\")] {
+            let _ = watcher.watch(&base, RecursiveMode::NonRecursive);
+            for e in fs::read_dir(&base).into_iter().flatten().flatten() {
+                let path = e.path();
+                if path.is_dir() && !ignored(&path) && !path.ends_with("Users") { let _ = watcher.watch(&path, RecursiveMode::Recursive); }
+            }
+        }
+        let mut dirty: Option<Instant> = None;
+        loop {
+            match rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(Ok(event)) => for path in &event.paths {
+                    if path.starts_with(&packages) || menus.iter().any(|m| path.starts_with(m)) {
+                        // Chỉ thêm, xoá, đổi tên mới đáng quét lại; ghi đè file thì bỏ qua
+                        if matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))) {
+                            dirty.get_or_insert_with(Instant::now);
+                        }
+                    } else if matches!(event.kind, EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(RenameMode::To))) && !ignored(path) {
+                        add(&index, path);
+                    }
+                },
+                Err(RecvTimeoutError::Disconnected) => return,
+                _ => {}
+            }
+            // Đợi bộ cài ghi xong rồi mới quét lại danh sách app
+            if dirty.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
+                dirty = None;
+                refresh_apps(&index);
+            }
+        }
+    });
+}
+
+fn add(index: &Index, path: &Path) {
+    let (Ok(meta), Some(parent), Some(name)) = (fs::metadata(path), path.parent(), path.file_name()) else { return };
+    if meta.file_attributes() & 0x6 != 0 { return; }
+    let name = name.to_string_lossy();
+    let mut s = Store::default();
+    s.dirs.push(parent.to_string_lossy().into());
+    s.list.push(Entry { off: 0, parent: 0, len: name.len() as u16, flags: if meta.is_dir() { DIR } else { 0 } });
+    s.text.push_str(&name);
+    // Thư mục được chuyển vào chỉ báo một sự kiện nên phải quét bên trong
+    if meta.is_dir() { s.walk(path, false, 8); }
+    index.write().unwrap().merge(s);
 }
 
 /// (từ khoá, tìm app, tìm file, chỉ thư mục, số kết quả)
@@ -145,8 +235,15 @@ fn search(s: &Store, query: &Query) -> Vec<Hit> {
     best(&mut hits);
     let mut seen = std::collections::HashSet::new();
     hits.into_iter().map(|(_, n)| &s.list[n as usize])
-        .filter(|e| e.flags & APP == 0 || seen.insert(shown(s, e).to_lowercase()))
+        .filter_map(|e| {
+            let dir = &s.dirs[e.parent as usize];
+            let store = e.flags & STORE != 0;
+            let path = if store { dir.to_string() } else { format!("{}\\{}", dir.trim_end_matches('\\'), s.name(e)) };
+            // Đã xoá hoặc gỡ thì không hiện nữa
+            if !store && !Path::new(&path).exists() { return None; }
+            let key = if e.flags & APP != 0 { shown(s, e).to_lowercase() } else { path.to_lowercase() };
+            seen.insert(key).then(|| Hit { name: shown(s, e).into(), path })
+        })
         .take(query.4)
-        .map(|e| Hit { name: shown(s, e).into(), path: format!("{}\\{}", s.dirs[e.parent as usize].trim_end_matches('\\'), s.name(e)) })
         .collect()
 }
