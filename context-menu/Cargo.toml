@@ -1,0 +1,34 @@
+[package]
+name = "context-menu"
+version = "0.3.0"
+authors = ["minhtrong67"]
+license = "MIT"
+description = "Show or hide third-party context menu entries on Windows"
+edition = "2021"
+
+[dependencies]
+gpui = "0.2.2"
+winreg = "0.55"
+image = "0.25"
+unicode-segmentation = "1"
+
+[build-dependencies]
+winresource = "0.1"
+
+[package.metadata.packager]
+product-name = "Context Menu Manager"
+identifier = "com.gnort67.contextmenu"
+formats = ["nsis"]
+icons = ["assets/icon.ico"]
+before-packaging-command = "cargo build --release -p context-menu"
+binaries-dir = "../target/release"
+out-dir = "../dist"
+
+[package.metadata.packager.nsis]
+installer-icon = "assets/icon.ico"
+template = "installer.nsi"
+header-image = "assets/header.bmp"
+sidebar-image = "assets/sidebar.bmp"
+installMode = "both"
+compression = "lzma"
+languages = ["English"]
